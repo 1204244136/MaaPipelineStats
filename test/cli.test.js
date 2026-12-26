@@ -27,14 +27,17 @@ test('Action writes output variables, a job summary and four report files', (t) 
     'INPUT_REPORT-DIR': 'reports',
   };
   cpSync('examples/demo', join(dir, 'demo'), { recursive: true });
-  execFileSync(process.execPath, ['src/action.js'], { env });
+  // Run only the shipped bundle, far from the repository's node_modules.
+  const bundle = join(dir, 'index.cjs');
+  cpSync('dist/index.cjs', bundle);
+  execFileSync(process.execPath, [bundle], { env, cwd: dir });
   assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /builtin-percent=50\.00\n/);
   assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /MaaPipelineDemo/);
   for (const file of ['summary.svg', 'report.md', 'report.json', 'badge.svg']) {
     assert.ok(readFileSync(join(dir, 'reports', file)).length > 100);
   }
   assert.equal(
-    spawnSync(process.execPath, ['src/action.js'], { env: { ...env, 'INPUT_REPORT-DIR': '../escape' } })
+    spawnSync(process.execPath, [bundle], { env: { ...env, 'INPUT_REPORT-DIR': '../escape' } })
       .status,
     1,
   );

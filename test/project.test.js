@@ -21,6 +21,15 @@ function fixture(t, files) {
 
 const entry = (name) => ({ name, entry: name });
 
+test('archive inventories preserve PI imports named like build directories', (t) => {
+  const dir = fixture(t, {
+    'assets/interface.json': { import: ['tasks/DemoTask/Target/Target.json'] },
+    'assets/tasks/DemoTask/Target/Target.json': { task: [entry('Check')] },
+    'assets/resource/pipeline/main.json': { Check: { action: 'Click' } },
+  });
+  assert.equal(inspectProject(dir).builtinShare, 1);
+});
+
 test('every resolved task has one vote even if one task has hundreds of nodes', (t) => {
   const nodes = { Script: { action: 'Command' }, Dead: { action: 'Click' }, Empty: {} };
   for (let i = 0; i < 150; i++) nodes['N' + i] = { action: 'Click', next: i === 149 ? [] : ['N' + (i + 1)] };

@@ -14,7 +14,7 @@
     "test": "node --test",
     "build": "node scripts/build.js",
     "demo": "node bin/cli.js examples/demo --out examples/report",
-    "check": "npm test && npm run build && npm run demo && git diff --exit-code -- dist examples/report"
+    "check": "npm run build && npm test && npm run demo && git diff --exit-code -- dist examples/report"
   },
   "dependencies": {
     "jsonc-parser": "3.3.1"

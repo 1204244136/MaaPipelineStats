@@ -7,6 +7,8 @@ await build({
   outfile: 'dist/index.cjs',
   bundle: true,
   platform: 'node',
+  // The UMD entry wraps require() in a factory, hiding imports from esbuild.
+  mainFields: ['module', 'main'],
   target: 'node22',
   format: 'cjs',
   charset: 'utf8',

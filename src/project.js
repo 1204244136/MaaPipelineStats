@@ -58,7 +58,7 @@ function inventory(root) {
         const path = posix.join(dir, entry.name);
         if (
           entry.isDirectory() &&
-          !/^(\..*|node_modules|venv|__pycache__|target|install|build|dist|vendor)$/i.test(entry.name)
+          !/^(\..*|node_modules|venv|__pycache__)$/i.test(entry.name)
         ) {
           walk(path);
         } else if (entry.isFile()) {
