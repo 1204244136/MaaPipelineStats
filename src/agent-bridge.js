@@ -2,6 +2,7 @@ import { applyOverride, describe, typeOf, candidates } from './graph.js';
 // Project custom components may call the Pipeline API back through their Agent
 // context. Resolvers are produced by language front ends and only summarize
 // syntax; this module connects those summaries to statically known Pipeline nodes.
+import { mainFlow, summarizeFlows } from './main-flow.js';
 import { entryDecision } from './entry.js';
 const object = (value) => value != null && typeof value === 'object' && !Array.isArray(value);
 const list = (value) => (value == null ? [] : Array.isArray(value) ? value : [value]);
@@ -143,6 +144,8 @@ function trace(entry, base, env) {
     }
     return s.descriptions.get(id);
   };
+  // A node reached with a different override or API mode has a different continuation.
+  const states = new Map();
   function enqueue(s, id, mode = 'task') {
     if (!s) return;
     if (!valid(id)) {
@@ -150,20 +153,31 @@ function trace(entry, base, env) {
       return;
     }
     const key = JSON.stringify([s.id, mode, id]);
-    if (seen.has(key)) return;
+    if (seen.has(key)) return states.get(key);
     if (seen.size >= 40000) {
       addIssue('超过 40000 个遍历状态');
       return;
     }
     seen.add(key);
-    queue.push([s, id, mode]);
+    const state = { id, mode, scope: s.id, edges: new Map(), bindings: new Map(), refs: [] };
+    states.set(key, state);
+    queue.push([s, id, mode, state]);
+    return state;
   }
-  function connect(s, from, to, declarative, follow = true) {
+  function connect(s, from, to, declarative, follow = true, parent, channel, jumpBack = false) {
     if (!valid(to)) {
       addIssue('无效跳转目标 ' + from);
       return;
     }
-    if (follow) enqueue(s, to);
+    if (follow) {
+      const child = enqueue(s, to);
+      if (parent && child && info(s, to)?.enabled !== false) {
+        if (jumpBack && channel === 'next' && declarative) (parent.returns ??= new Set()).add(child);
+        const existing = parent.edges.get(child);
+        if (!existing || channel === 'next') parent.edges.set(child, { channel, declarative });
+        if (channel !== 'next') (parent.recovery ??= []).push({ from, to, via: channel });
+      }
+    }
     if (!declarative || !raw(from) || !raw(to) || !info(s, to)?.enabled) return;
     if (!flow.has(from)) flow.set(from, new Set());
     flow.get(from).add(to);
@@ -174,9 +188,10 @@ function trace(entry, base, env) {
     const values = anchors.get(key);
     if (values.has(value)) return;
     values.add(value);
-    for (const [s, from, d] of waiters.get(key) ?? []) connect(s, from, value, d);
+    for (const [s, from, d, parent, channel, jumpBack] of waiters.get(key) ?? [])
+      connect(s, from, value, d, true, parent, channel, jumpBack);
   }
-  function outgoing(s, id) {
+  function outgoing(s, id, parent) {
     if (!s) return;
     const desc = info(s, id);
     if (!desc) return;
@@ -187,17 +202,21 @@ function trace(entry, base, env) {
         (k) => JSON.stringify(original[k]) === JSON.stringify(get(s, id)[k]),
       );
     for (const [key, to] of desc.assignments) assign(key, to);
-    for (const edge of candidates(desc, (k) => info(s, k))) {
-      if (!edge.anchor) {
-        connect(s, id, edge.name, declared);
-        continue;
+    const channels = ['next', 'on_error', 'interrupt'].filter((k) => get(s, id)[k] != null);
+    for (const [index, group] of desc.groups.entries())
+      for (const edge of candidates({ ...desc, groups: [group] }, (k) => info(s, k))) {
+        const channel = channels[index];
+        if (!edge.anchor) {
+          connect(s, id, edge.name, declared, true, parent, channel, edge.jumpBack);
+          continue;
+        }
+        if (!waiters.has(edge.name)) waiters.set(edge.name, []);
+        waiters.get(edge.name).push([s, id, declared, parent, channel, edge.jumpBack]);
+        for (const to of anchors.get(edge.name) ?? [])
+          connect(s, id, to, declared, true, parent, channel, edge.jumpBack);
       }
-      if (!waiters.has(edge.name)) waiters.set(edge.name, []);
-      waiters.get(edge.name).push([s, id, declared]);
-      for (const to of anchors.get(edge.name) ?? []) connect(s, id, to, declared);
-    }
   }
-  function resolveCustom(s, id, custom) {
+  function resolveCustom(s, id, custom, parent) {
     const { kind } = custom;
     const name = valid(custom.name) ? custom.name : null;
     const key = kind + '\0' + name;
@@ -219,6 +238,16 @@ function trace(entry, base, env) {
         transparent: true,
       });
     const rel = relations.get(relKey);
+    const keyAt = JSON.stringify([s.id, relKey]);
+    const binding = {
+      name,
+      kind,
+      bound,
+      registration: rel.registration,
+      effects: [],
+      file: rel.sources.at(-1),
+    };
+    parent.bindings.set(keyAt, binding);
     if (!bound) {
       rel.transparent = false;
       external.add(id + '\0' + kind);
@@ -244,6 +273,11 @@ function trace(entry, base, env) {
       }
       cache.set(cacheKey, result);
     }
+    Object.assign(binding, {
+      control: !!result.control,
+      transparent: !!result.transparent,
+      incomplete: !!result.incomplete,
+    });
     rel.control ||= !!result.control;
     rel.transparent &&= !!result.transparent;
     if (!rel.transparent) external.add(id + '\0' + kind);
@@ -269,6 +303,10 @@ function trace(entry, base, env) {
         conditional: !!effect.conditional,
         dynamic: !!effect.dynamic,
       };
+      const links = [];
+      if (effect.repeated) e.repeated = true;
+      if (effect.decision) e.decision = true;
+      if (effect.routeCandidates) e.routeCandidates = effect.routeCandidates.filter((n) => raw(n));
       if (effect.possibleTargets) e.possibleTargets = effect.possibleTargets.filter((x) => raw(x));
       if (
         op === 'notify' &&
@@ -298,6 +336,12 @@ function trace(entry, base, env) {
         e.status = object(override) ? 'mutation' : 'unresolved';
         if (object(override)) {
           e.affected = Object.keys(override);
+          const gates = Object.entries(override).filter(
+            ([k, v]) =>
+              raw(k) &&
+              (typeof v?.enabled === 'boolean' || typeof v?.enable === 'boolean' || v?.max_hit === 0),
+          );
+          if (gates.length) e.gates = gates.map(([k]) => k);
           if (
             Object.values(override).some(
               (v) => v?.next !== undefined || v?.on_error !== undefined || v?.interrupt !== undefined,
@@ -357,7 +401,8 @@ function trace(entry, base, env) {
               if (e.origin === 'param' && runMode === 'task') sequence.add(target);
               e.status = 'resolved';
             } else e.status = e.accepted?.length ? 'routed' : 'temporary';
-            enqueue(child, target, runMode);
+            const destination = enqueue(child, target, runMode);
+            if (destination) links.push(destination);
           }
         }
         if (e.dynamic && e.status !== 'notification')
@@ -369,6 +414,7 @@ function trace(entry, base, env) {
       }
       if (e.status === 'unresolved')
         addIssue((target ? '未解析 ' + target : '动态调用未解析') + ' · ' + pos + ' ' + op);
+      binding.effects.push({ e, links });
       const signature = JSON.stringify([relKey, e]);
       if (!visits.has(signature)) {
         rel.effects.push(e);
@@ -384,9 +430,9 @@ function trace(entry, base, env) {
     }
     return contexts;
   }
-  enqueue(initial, entry.entry);
+  const startState = enqueue(initial, entry.entry);
   for (let i = 0; i < queue.length; i++) {
-    const [s, id, mode] = queue[i],
+    const [s, id, mode, state] = queue[i],
       node = get(s, id),
       d = info(s, id);
     if (!node) {
@@ -394,13 +440,16 @@ function trace(entry, base, env) {
       continue;
     }
     if (mode === 'task' && !d.enabled) continue;
+    state.desc = d;
+    state.actionType = typeOf(node.action);
+    state.file = entry.overrideSources?.[id]?.at(-1) ?? definitions.get(id)?.at(-1);
     const declared = raw(id);
     if (declared) reached.add(id);
     const reco = mode !== 'action',
       action = mode !== 'recognition';
     if (reco) {
       if (d.reco.unknown) addIssue('未知识别类型 ' + id);
-      for (const ref of d.reco.refs) enqueue(s, ref, 'recognition');
+      for (const ref of d.reco.refs) state.refs.push(enqueue(s, ref, 'recognition'));
     }
     if (action && d.actionUnknown) addIssue('未知动作类型 ' + id);
     if (
@@ -421,11 +470,16 @@ function trace(entry, base, env) {
     let scopesAfter = [s];
     for (const c of customFields(node).reverse()) {
       if (c.kind === 'action' ? !action : !reco) continue;
-      scopesAfter = [...new Set(scopesAfter.flatMap((x) => resolveCustom(x, id, c)))];
+      scopesAfter = [...new Set(scopesAfter.flatMap((x) => resolveCustom(x, id, c, state)))];
     }
-    if (mode === 'task') for (const x of scopesAfter) outgoing(x, id);
+    if (mode === 'task') for (const x of scopesAfter) outgoing(x, id, state);
   }
-  for (const key of waiters.keys()) if (!anchors.has(key)) addIssue('未解析锚点 ' + key);
+  for (const key of waiters.keys())
+    if (!anchors.has(key)) {
+      for (const [, , , state, channel] of waiters.get(key))
+        if (channel === 'next') state.missingAnchor = true;
+      addIssue('未解析锚点 ' + key);
+    }
   // Propagate productive destinations backwards through pure jumps. Empty chains
   // and disconnected, code-scheduled individual actions do not establish flow.
   const parents = new Map(),
@@ -484,6 +538,7 @@ function trace(entry, base, env) {
     entry: entry.entry,
     classification,
     firstDecision,
+    mainFlow: mainFlow(startState, { issues, diagnostics, builtin: b, external: c }),
     callback: callbacks.size ? 'confirmed' : partial ? 'unresolved' : 'none',
     callbackModes: modes,
     callbackTargets: [...callbacks],
@@ -561,6 +616,7 @@ export function analyzeAgentBridge({ nodes, entries, registrations, definitions 
   return {
     kinds,
     firstDecisions,
+    mainFlows: summarizeFlows(tasks),
     operationMix,
     callbacks,
     callbackModes,

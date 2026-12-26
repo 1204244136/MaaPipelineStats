@@ -13,6 +13,22 @@ const operations = new Map(
     MaaContextSetAnchor: 'anchor',
   }),
 );
+for (const action of [
+  'Click',
+  'Swipe',
+  'Key',
+  'ClickKey',
+  'TouchDown',
+  'TouchMove',
+  'TouchUp',
+  'InputText',
+  'Scroll',
+  'KeyDown',
+  'KeyUp',
+  'StartApp',
+  'StopApp',
+])
+  operations.set('MaaControllerPost' + action, 'controller');
 const field = (node, key) => node?.childForFieldName(key);
 const bare = (name) => name?.split('::').at(-1) ?? '';
 const ident = (node) => node?.text.match(/[\w:]+$/)?.[0] ?? '';
@@ -183,8 +199,12 @@ function compile(node, file) {
         )
       ) {
         call.conditional = true;
-        call.loop = /^(for_statement|for_range_loop|while_statement)$/.test(p.type);
-        break;
+        call.loop ||= /^(for_statement|while_statement)$/.test(p.type);
+        if (p.type === 'for_range_loop') {
+          call.iterated = true;
+          call.filtered = !!call.inBranch;
+        }
+        if (p.type === 'if_statement') call.inBranch = true;
       }
       p = p.parent;
     }
@@ -293,6 +313,7 @@ function link(fns, globals) {
   for (const fn of fns) {
     for (const call of fn.calls) {
       const [, name, argv] = call;
+      if (operations.get(bare(name)) === 'controller') continue;
       if (operations.has(bare(name))) {
         if (!fn.live) live.push(fn);
         fn.live = true;
@@ -317,6 +338,38 @@ function link(fns, globals) {
   return { find, symbol };
 }
 
+// Controller calls need no resource arguments. Traverse each function once per
+// branch/loop context, independently of the bounded Pipeline value interpreter.
+function collectControllers(root) {
+  const pending = [[root, false, false]],
+    seen = new Map(),
+    effects = new Map();
+  for (const [fn, branch, loop] of pending) {
+    const bit = 1 << (Number(branch) + 2 * Number(loop));
+    if ((seen.get(fn) ?? 0) & bit) continue;
+    seen.set(fn, (seen.get(fn) ?? 0) | bit);
+    for (const call of fn.calls) {
+      const name = bare(call[1]),
+        conditional = !!(branch || call.conditional),
+        repeated = !!(loop || call.loop || call.iterated);
+      if (call.callee) pending.push([call.callee, conditional, repeated]);
+      if (operations.get(name) !== 'controller') continue;
+      const line = call[4],
+        key = JSON.stringify([fn.file, line, name]);
+      const previous = effects.get(key);
+      effects.set(key, {
+        op: 'controller',
+        target: name,
+        file: fn.file,
+        line,
+        origin: 'code',
+        conditional: conditional && (previous?.conditional ?? true),
+        repeated: repeated || !!previous?.repeated,
+      });
+    }
+  }
+  return [...effects.values()];
+}
 function resolveCpp(fn, index, params, ctx) {
   let budget = 18000,
     control = false,
@@ -388,6 +441,7 @@ function resolveCpp(fn, index, params, ctx) {
       const first = a[0] ?? empty();
       if (operations.has(name)) {
         const kind = operations.get(name);
+        if (kind === 'controller') return empty();
         const input = a[1] ?? empty(),
           patch = kind === 'override' ? decode(input.v) : decode(a[2]?.v);
         const targets = input.each ? input.v : [input.v];
@@ -395,13 +449,15 @@ function resolveCpp(fn, index, params, ctx) {
         for (const t of targets.slice(0, 256)) {
           const target = typeof t === 'string' ? t : null;
           const conditional = !!(branch || current.conditional || e.conditional),
-            repeated = !!(loop || current.loop || e.loop);
+            repeated = !!(loop || current.loop || e.loop || (e.iterated && input.origin !== 'param'));
           const item = {
             op: kind,
             target,
             file: f.file,
             line,
             conditional,
+            repeated,
+            decision: !!e.filtered,
             origin: input.origin,
             dynamic: args[1]?.[0] !== 'lit',
           };
@@ -487,6 +543,11 @@ function resolveCpp(fn, index, params, ctx) {
   }
   if (fn?.live) invoke(fn, [empty(), empty(), scalar(ctx.node, 'param'), empty(), scalar(params, 'param')]);
   if (!fn) incomplete = true;
+  else {
+    fn.controllerEffects ??= collectControllers(fn);
+    effects.push(...fn.controllerEffects);
+    control ||= fn.controllerEffects.some((x) => x.repeated);
+  }
   const calls = effects.filter((e) => e.op !== 'notify');
   control ||= new Set(calls.map((e) => e.file + ':' + e.line)).size > 1;
   return {

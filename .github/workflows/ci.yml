@@ -26,6 +26,8 @@ jobs:
           project: examples/demo
       - name: Check Action outputs and report reproducibility
         env:
+          LED: ${{ steps.demo.outputs.pipeline-led-percent }}
+          PENDING: ${{ steps.demo.outputs.main-unknown-count }}
           ENTRY: ${{ steps.demo.outputs.entry-pipeline-count }}
           CALLBACKS: ${{ steps.demo.outputs.callback-count }}
           PERCENT: ${{ steps.demo.outputs.builtin-percent }}
@@ -33,6 +35,7 @@ jobs:
           ASSESSED: ${{ steps.demo.outputs.assessed-count }}
           DELEGATED: ${{ steps.demo.outputs.delegated-count }}
         run: |
+          test "$LED/$PENDING" = "25.00/1"
           test "$ENTRY" = "2"
           test "$CALLBACKS" = "1"
           test "$PERCENT" = "50.00"

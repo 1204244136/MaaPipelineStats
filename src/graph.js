@@ -68,14 +68,15 @@ function recognition(node) {
 }
 
 function readEdge(value) {
-  if (object(value)) return { name: value.name, anchor: value.anchor === true };
+  if (object(value))
+    return { name: value.name, anchor: value.anchor === true, jumpBack: value.jump_back === true };
   if (typeof value !== 'string') return {};
   let anchor = false;
   const name = value.replace(/^(?:\[(?:JumpBack|Anchor)\])+/, (prefix) => {
     anchor = prefix.includes('[Anchor]');
     return '';
   });
-  return { name, anchor };
+  return { name, anchor, jumpBack: value.slice(0, value.length - name.length).includes('[JumpBack]') };
 }
 
 function alwaysHits(node) {
@@ -158,7 +159,7 @@ export function candidates(node, lookup) {
           continue;
         }
         if (!binding[1]) continue;
-        edge = { name: binding[1], anchor: false };
+        edge = { ...edge, name: binding[1], anchor: false };
       }
       const target = lookup(edge.name);
       if (target && !target.enabled) continue;

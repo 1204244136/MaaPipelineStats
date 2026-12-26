@@ -23,6 +23,18 @@ inputs:
   exclude:
     description: Project-relative files or directories to exclude, one per line
 outputs:
+  pipeline-led-percent:
+    description: Percent of all tasks classified as pure Pipeline or Pipeline led
+  pipeline-led-upper-percent:
+    description: Upper scenario including all unresolved tasks
+  agent-led-percent:
+    description: Percent of all tasks classified as pure Agent or Agent led
+  main-mixed-count:
+    description: Tasks with mixed business control
+  main-unknown-count:
+    description: Tasks with inconclusive main flow
+  main-single-count:
+    description: Tasks with only one visible operation boundary
   entry-pipeline-count:
     description: Selected tasks with Pipeline routing at the first decision
   entry-agent-count:

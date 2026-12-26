@@ -201,3 +201,21 @@ test('Go binds a helper callback parameter to the iterated values', async () => 
     ['LeftOCR', 'RightOCR'],
   );
 });
+
+test('Go preserves route alternatives without adding unconditional edges', async () => {
+  const [e] = await runner(
+    'ctx.OverrideNext(arg.CurrentTaskName, []maa.NextItem{{Name:choice()}})',
+    'func choice() string {if enabled{return "Left"};return "Right"}',
+  );
+  assert.equal(e.next, undefined);
+  assert.deepEqual(e.routeCandidates, ['Left', 'Right']);
+});
+test('Go marks a filter inside a parameter iteration, without marking straight forwarding', async () => {
+  const effects = await runner(
+    'var p Params\njson.Unmarshal([]byte(arg.CustomActionParam), &p)\nfor _,job:=range p.Jobs { ctx.RunTask(job); if eligible(job){ctx.RunTask(job)} }',
+    'type Params struct { Jobs []string }',
+    { Jobs: ['One'] },
+  );
+  assert.equal(effects[0].decision, false);
+  assert.equal(effects[1].decision, true);
+});

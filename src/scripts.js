@@ -385,6 +385,8 @@ export function createScriptIndex() {
                     line: e.line,
                     origin: 'code',
                     conditional: !!flow.branch,
+                    repeated: !!flow.loop,
+                    decision: !!flow.decision,
                   });
                   control ||= !!(flow.loop || flow.decision);
                   return unknown;
@@ -404,6 +406,8 @@ export function createScriptIndex() {
                     file: fn.file,
                     line: e.line,
                     conditional: !!flow.branch,
+                    repeated: !!flow.loop,
+                    decision: !!flow.decision,
                     origin: first.origin,
                   };
                   if (

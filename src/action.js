@@ -44,7 +44,14 @@ async function main() {
       );
     }
     if (process.env.GITHUB_OUTPUT) {
+      const m = report.agentBridge.mainFlows;
       const outputs = {
+        'pipeline-led-percent': ratio(m.share),
+        'pipeline-led-upper-percent': ratio(m.upper),
+        'agent-led-percent': ratio(m.agentShare),
+        'main-mixed-count': m.counts.mixed,
+        'main-unknown-count': m.counts.unknown,
+        'main-single-count': m.single,
         ...Object.fromEntries(
           Object.entries(report.agentBridge.firstDecisions).map(([key, n]) => ['entry-' + key + '-count', n]),
         ),

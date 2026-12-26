@@ -20,21 +20,41 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 
 | 输出文件 | 用途 |
 | --- | --- |
-| `report.html` | 离线交互报告。可搜索任务、节点或组件，按入口、回调和操作类型筛选，展开查看源码位置与未决项 |
+| `report.html` | 离线交互报告。可搜索任务、节点或组件，按主流程、回调和操作类型筛选，展开查看源码位置与未决项 |
 | `report.md` | 逐任务查看入口、分支、判定、节点样例与未解析引用 |
 | `report.json` | 查看完整文件清单、资源层顺序、任务证据及原始计数 |
-| `summary.svg` | 展示入口选路分布、Agent 回调任务数和静态分析限制 |
-| `badge.svg` | 展示入口由 Pipeline 选下一步的任务数与总数，例如 ![示例徽章](examples/report/badge.svg) |
+| `summary.svg` | 展示主流程分布、两侧主导比例和静态分析限制 |
+| `badge.svg` | 展示主要由 Pipeline 实现的任务百分比和分数，例如 ![示例徽章](examples/report/badge.svg) |
 
 ## 怎么看结果
 
-打开本地的 [report.html](examples/report/report.html)，先看三个问题。悬停或用 Tab 聚焦卡片可查看定义、分母、示例和缺失信息，按 Esc 收起提示。点击卡片或用下拉框筛选，展开任务可复查跳转、组件注册和调用位置。触屏可展开“怎么计算”。
+首页按任务回答“自动化任务是怎么实现的？”。打开本地 [report.html](examples/report/report.html)，点击分类卡片筛选，悬停或按 Tab 查看定义和示例，按 Esc 关闭提示。可以搜索任务、节点和组件，隐藏仅见单步的任务。筛选只改变列表。展开任务可查主路径、资源分支、代码调用位置、返回点和未决项。
 
-1. **任务开始后，谁选下一步？** 从 PI 入口沿唯一有实际操作的路径跳过空节点和透明的单目标参数转发。遇到有效的顺序、分支、循环或参数指定的步骤，就看同一位置是否也有代码调度。代码选定子任务、控制执行或改写路线时记 Agent，同时有两侧证据记双方。只见一次操作和缺乏证据分别列出。这个结果只描述首次决定，入口前置检查也可能算作首次决定。
-2. **往后用了哪些操作？** 看只见内置、内置和外部都有、只见外部和证据不足四类。外部包含非透明组件、外部命令和代码直接操作。未找到任何操作或只见内置但仍有未决项时，列为证据不足。存在外部证据的任务也可能还有未决项。点击“只见外部操作”可复查任务是否只是调用了代码。
-3. **Agent 有没有调回 Pipeline？** 查实际找到了哪些子任务、识别或动作。单独读取配置、发通知、直接操作控制器不算回调。候选目标与已解析的目标分开列出。
+**主要由 Pipeline 实现的任务占比** = （纯 Pipeline + Pipeline 主导）÷ 当前配置的全部 PI 任务。每项任务一票。Agent 侧合并纯 Agent 与 Agent 主导。混合实现单列，不给两边各分一半。待确认留在分母中。上限展示把全部待确认都划入 Pipeline 的假设，不是统计置信区间。没有任务时比率为空。
 
-比如一个入口先按 OCR 结果跳转，后面调用公共导航组件，导航代码又启动了几个子任务。此时入口由 Pipeline 选下一步，全路径两侧都有控制，同时能查到业务回调。三项可以同时成立。
+| 实现方式 | 判断依据 |
+| --- | --- |
+| 纯 Pipeline | 只见资源内置步骤 |
+| Pipeline 主导 | 资源安排步骤，代码执行局部计算、动作或按配置转发 |
+| 混合实现 | 资源组织阶段，代码还选择业务路线、控制循环或调度独立阶段 |
+| Agent 主导 | 代码安排流程，资源提供子任务、动作或识别 |
+| 纯 Agent | 业务只见外部实现，资源可以有入口检查、转发或通知。外部命令也归在这里 |
+| 待确认 | 关键实现、调度目标或可执行步骤缺失，无法稳定归类 |
+
+**单步**是附加标志。只有一次可见操作边界时也能区分内置操作与外部实现，但不能据此推断内部复杂度。已有分类仍可带“部分证据”，表示存在未解决的信息。总览里的主流程、内置操作和子任务调用允许重叠。
+
+### 主流程的六步分析
+
+1. 按任务、配置覆盖上下文、节点和调用方式建立状态。保留普通后继、锚点、JumpBack 的返回来源。错误恢复与中断单列。单独运行识别或动作不会自动进入其后继。
+2. 沿正常后继反向标记能到达动作的节点。用强连通分量找循环，用反图上的支配关系找汇合点。跳过空链、只剩一条业务去向的识别前缀和可证明的检查汇合。单独的内置识别仍可作为有效操作。
+3. 区分代码中指定的任务、参数列表转发、循环或筛选、控制器操作、改图和通知。多个可能的 Go 后继保留为候选，不合成有顺序的 next。改写后继和同时启停多个资源节点可构成代码控制证据。
+4. 同步调用记录调用点和返回到当前组件后的候选后继，异步投递不连返回边。按参数转发的唯一子任务继续分析。外层已有安排时，参数指定的阶段和代码调用的子流程分别展示。独立代码阶段可使外层归入混合，深层帮助函数或长子流程不会凭节点多取得外层控制权。
+5. 依据正常路径的顺序、分支、循环、代码调度和缺口归类。未确认的条件转发若仅在末尾且无后续业务，保留诊断。每个任务最多展开 512 个子流程入口、24 层，累计区域遍历量超过 80000 时停止继续展开。超限记待确认。
+6. 汇总任务并保留逐项证据。JSON 的 agentBridge.mainFlows 包含 counts、share、upper、agentShare、single、partial。每个任务的 mainFlow 含 kind、confidence、explanation、regions、calls、evidence、guards、recovery 和 gaps。各区域按可见结构归纳，调用后的候选不保证会执行。原始入口 firstDecision 仅用于辅助核查。
+
+例如，先 OCR 再让 Python 循环操作控制器，归为纯 Agent。如果同一循环反复调用有一百个节点的资源子任务，归为 Agent 主导。若任务列表由资源给出且代码按原顺序执行，归为 Pipeline 主导。代码自行筛选任务时需重新判断。
+
+这是静态启发式判断。一个组件可能隐藏未识别的外部调用。回调链可解析也不能证明业务语义、调用次数或耗时。状态合并、条件覆盖、公共导航和平台差异都可能改变结论。不要把比例当作项目质量排名。
 
 ### 全路径统计与兼容字段
 
@@ -52,7 +72,7 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 - Pipeline 控制证据包括连接有效步骤的声明式顺序、分支、循环，以及可追溯到参数的多步转发或候选列表。只经过空跳转到一次操作不增加控制证据。
 - Agent 控制证据包括循环、条件选择、多个执行调用点、改写后继或锚点等。沿可达路径采集证据，公共辅助函数也可能使多个任务归入共同编排。一个复杂的外部实现如果只有一个可见边界，仍可能归为单步。
 - **业务回调**单独记录。能定位到资源中的子任务、识别、动作或经临时入口转回资源的候选时，记为已定位。只改图、读配置、调用控制器、发送通知都不算回到业务节点。未见表示在分析范围内没有找到。存在未决项且没有正向证据时显示待确认。
-- 例如示例中的 `FindRecord → Forward → FollowUp → CheckExport → RunScript`。Python 读取参数并转发给 `run_task`。这条路径由资源配置顺序，Python 转发本身不额外获得编排权。只调用一次 `run_recognition` 也不会沿该节点的动作和后继继续走。
+- 例如示例中的 `FindRecord → Forward → FollowUp → CheckExport → RunScript`。Python 读取参数并转发给 `run_task`。两次 OCR 都在检查是否可以继续，转发后的业务仅见外部命令，所以主流程归在纯 Agent，业务回调仍存在。只调用一次 `run_recognition` 也不会沿该节点的动作和后继继续走。
 
 ### 展开后的内置能力占比
 
@@ -126,7 +146,7 @@ jobs:
           path: maa-stats/
 ```
 
-Action 已打包依赖，自动写入 Job Summary。可选输入 `interface`、`resource`、`controller` 与 CLI 一致。`agent-roots`、`pipeline-roots` 和 `exclude` 每行写一个路径。新增入口分组计数 `entry-pipeline-count`、`entry-agent-count`、`entry-joint-count`、`entry-single-count`、`entry-unknown-count`。输出 `independent-percent`、`participation-percent`、`expanded-builtin-percent`、`registration-percent`、`dynamic-percent` 为 0–100 数值，无分母时为空。计数包括 `callback-count`、`unknown-count` 和 `partial-count`。保留资源图的 `builtin-percent`、`task-count`、`assessed-count`、`delegated-count` 和源码的 `pipeline-percent`。
+Action 已打包依赖，自动写入 Job Summary。可选输入 `interface`、`resource`、`controller` 与 CLI 一致。`agent-roots`、`pipeline-roots` 和 `exclude` 每行写一个路径。主流程输出为 `pipeline-led-percent`、`pipeline-led-upper-percent`、`agent-led-percent`、`main-mixed-count`、`main-unknown-count`、`main-single-count`。保留入口分组计数 `entry-pipeline-count`、`entry-agent-count`、`entry-joint-count`、`entry-single-count`、`entry-unknown-count`。输出 `independent-percent`、`participation-percent`、`expanded-builtin-percent`、`registration-percent`、`dynamic-percent` 为 0–100 数值，无分母时为空。计数包括 `callback-count`、`unknown-count` 和 `partial-count`。保留资源图的 `builtin-percent`、`task-count`、`assessed-count`、`delegated-count` 和源码的 `pipeline-percent`。
 
 默认流程只生成报告，不提交或发布文件。要嵌入 README，可将所选 SVG 保存到被测仓库中的文档目录，再用相对路径引用。
 

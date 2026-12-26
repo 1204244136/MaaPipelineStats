@@ -152,6 +152,27 @@
       "single": 1,
       "unknown": 1
     },
+    "mainFlows": {
+      "counts": {
+        "purePipeline": 1,
+        "pipelineLed": 0,
+        "mixed": 0,
+        "agentLed": 0,
+        "pureAgent": 2,
+        "unknown": 1
+      },
+      "total": 4,
+      "pipeline": 1,
+      "agent": 2,
+      "share": 0.25,
+      "upper": 0.5,
+      "agentShare": 0.5,
+      "single": 3,
+      "partial": 0,
+      "pipelineControl": 0,
+      "usesBuiltin": 2,
+      "usesSubtask": 1
+    },
     "operationMix": {
       "builtinOnly": 1,
       "mixed": 1,
@@ -213,6 +234,44 @@
           "components": [],
           "explanation": "ClaimStart 按配置转向 ClaimReward、AlreadyClaimed。"
         },
+        "mainFlow": {
+          "kind": "purePipeline",
+          "single": true,
+          "explanation": "只发现资源中的内置操作。",
+          "pipelineControl": false,
+          "agentControl": false,
+          "usesBuiltin": true,
+          "confidence": "supported",
+          "usesSubtask": false,
+          "guards": [],
+          "recovery": [],
+          "gaps": [],
+          "regions": [
+            {
+              "entry": "ClaimStart",
+              "scope": 0,
+              "depth": 0,
+              "via": "root",
+              "operations": 1,
+              "actions": 1,
+              "branches": 0,
+              "loops": 0,
+              "guards": 0,
+              "recovery": 0,
+              "sequence": false,
+              "jumpBack": [],
+              "examples": [],
+              "loopExamples": [],
+              "source": "resource/base/pipeline/tasks.json",
+              "controllers": [],
+              "control": "single",
+              "evidence": [],
+              "gaps": []
+            }
+          ],
+          "calls": [],
+          "evidence": []
+        },
         "callback": "none",
         "callbackModes": {},
         "callbackTargets": [],
@@ -257,6 +316,102 @@
           ],
           "components": [],
           "explanation": "FindRecord 按配置转向 Forward。"
+        },
+        "mainFlow": {
+          "kind": "pureAgent",
+          "single": true,
+          "explanation": "业务执行只见外部代码。入口检查、转发和通知不计为业务步骤。 FollowUp 按参数转发。",
+          "pipelineControl": false,
+          "agentControl": false,
+          "usesBuiltin": true,
+          "confidence": "supported",
+          "usesSubtask": true,
+          "guards": [
+            "FindRecord",
+            "CheckExport"
+          ],
+          "recovery": [],
+          "gaps": [],
+          "regions": [
+            {
+              "entry": "FindRecord",
+              "scope": 0,
+              "depth": 0,
+              "via": "root",
+              "operations": 1,
+              "actions": 0,
+              "branches": 0,
+              "loops": 0,
+              "guards": 1,
+              "recovery": 0,
+              "sequence": false,
+              "jumpBack": [],
+              "examples": [],
+              "loopExamples": [],
+              "source": "resource/base/pipeline/tasks.json",
+              "controllers": [],
+              "control": "single",
+              "evidence": [],
+              "gaps": []
+            },
+            {
+              "entry": "CheckExport",
+              "scope": 0,
+              "depth": 1,
+              "via": "parameter",
+              "operations": 1,
+              "actions": 0,
+              "branches": 0,
+              "loops": 0,
+              "guards": 1,
+              "recovery": 0,
+              "sequence": false,
+              "jumpBack": [],
+              "examples": [],
+              "loopExamples": [],
+              "source": "resource/base/pipeline/tasks.json",
+              "controllers": [],
+              "control": "single",
+              "evidence": [],
+              "gaps": []
+            }
+          ],
+          "calls": [
+            {
+              "delegated": false,
+              "from": "Forward",
+              "scope": 0,
+              "component": "FollowUp",
+              "site": 0,
+              "file": "agent/bridge.py",
+              "line": 13,
+              "op": "task",
+              "target": "CheckExport",
+              "childScope": 0,
+              "resume": {
+                "component": "FollowUp",
+                "afterSite": 0,
+                "then": []
+              },
+              "conditional": true,
+              "repeated": false,
+              "region": "FindRecord",
+              "regionScope": 0
+            }
+          ],
+          "evidence": [
+            {
+              "node": "Forward",
+              "component": "FollowUp",
+              "role": "forward",
+              "repeated": false,
+              "file": "agent/bridge.py",
+              "line": 13,
+              "targets": [
+                "CheckExport"
+              ]
+            }
+          ]
         },
         "callback": "confirmed",
         "callbackModes": {
@@ -343,6 +498,44 @@
           "components": [],
           "explanation": "RunScript 只见一次识别或动作，未见多步选路。"
         },
+        "mainFlow": {
+          "kind": "pureAgent",
+          "single": true,
+          "explanation": "业务执行只见外部代码。入口检查、转发和通知不计为业务步骤。",
+          "pipelineControl": false,
+          "agentControl": false,
+          "usesBuiltin": false,
+          "confidence": "supported",
+          "usesSubtask": false,
+          "guards": [],
+          "recovery": [],
+          "gaps": [],
+          "regions": [
+            {
+              "entry": "RunScript",
+              "scope": 0,
+              "depth": 0,
+              "via": "root",
+              "operations": 1,
+              "actions": 0,
+              "branches": 0,
+              "loops": 0,
+              "guards": 0,
+              "recovery": 0,
+              "sequence": false,
+              "jumpBack": [],
+              "examples": [],
+              "loopExamples": [],
+              "source": "resource/base/pipeline/tasks.json",
+              "controllers": [],
+              "control": "single",
+              "evidence": [],
+              "gaps": []
+            }
+          ],
+          "calls": [],
+          "evidence": []
+        },
         "callback": "none",
         "callbackModes": {},
         "callbackTargets": [],
@@ -375,6 +568,46 @@
           "next": [],
           "components": [],
           "explanation": "入口没有可确认的有效步骤。"
+        },
+        "mainFlow": {
+          "kind": "unknown",
+          "single": false,
+          "explanation": "没有找到有效业务步骤",
+          "pipelineControl": false,
+          "agentControl": false,
+          "usesBuiltin": false,
+          "confidence": "unknown",
+          "usesSubtask": false,
+          "guards": [],
+          "recovery": [],
+          "gaps": [
+            "没有找到有效业务步骤"
+          ],
+          "regions": [
+            {
+              "entry": "Placeholder",
+              "scope": 0,
+              "depth": 0,
+              "via": "root",
+              "operations": 0,
+              "actions": 0,
+              "branches": 0,
+              "loops": 0,
+              "guards": 0,
+              "recovery": 0,
+              "sequence": false,
+              "jumpBack": [],
+              "examples": [],
+              "loopExamples": [],
+              "source": "resource/base/pipeline/tasks.json",
+              "controllers": [],
+              "control": "unknown",
+              "evidence": [],
+              "gaps": []
+            }
+          ],
+          "calls": [],
+          "evidence": []
         },
         "callback": "none",
         "callbackModes": {},

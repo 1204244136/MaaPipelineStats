@@ -41,6 +41,9 @@ test('Action writes output variables, a job summary and five report files', (t) 
     ['CheckExport'],
   );
   assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /entry-pipeline-count=2\n/);
+  assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /pipeline-led-percent=25\.00\n/);
+  assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /pipeline-led-upper-percent=50\.00\n/);
+  assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /main-unknown-count=1\n/);
   assert.match(readFileSync(join(dir, 'reports', 'report.html'), 'utf8'), /role="tooltip"/);
   assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /MaaPipelineDemo/);
   for (const file of ['report.html', 'summary.svg', 'report.md', 'report.json', 'badge.svg']) {
@@ -57,6 +60,7 @@ test('report HTML escapes project text in tasks, explanations and tooltips', asy
   const r = JSON.parse(execFileSync(process.execPath, ['bin/cli.js', 'examples/demo', '--json']));
   const value = '</script><img src=x onerror=alert(1)>';
   r.project = r.agentBridge.tasks[0].name = r.agentBridge.tasks[0].firstDecision.explanation = value;
+  r.agentBridge.tasks[0].mainFlow.explanation = value;
   const html = htmlReport(r);
   assert.equal(html.match(/<script>/g).length, 1);
   assert.ok(!html.includes(value));

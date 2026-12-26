@@ -47,3 +47,24 @@ test('framework calling convention preserves the correct implementation and line
   assert.equal(reg.bound, true);
   assert.equal(reg.resolve().effects[0].line, 2);
 });
+
+test('C++ controller effects retain loop context through helpers', async () => {
+  const [reg] = await fixture(
+    'void moveOne(MaaController* c){MaaControllerPostClick(c,1,2);} bool start(MaaController* c){while(alive()){moveOne(c);}return true;} void init(){MaaAgentServerRegisterCustomAction("Worker",start,nullptr);}',
+  );
+  const result = reg.resolve();
+  assert.equal(result.effects[0].op, 'controller');
+  assert.equal(result.effects[0].repeated, true);
+});
+
+test('a controller-heavy helper does not consume the Pipeline callback budget', async () => {
+  const [reg] = await fixture(
+    'void send(MaaController* c){MaaControllerPostClick(c,1,2);} void motion(MaaController* c){' +
+      'send(c);'.repeat(1100) +
+      '} bool start(MaaContext* c){motion(controller);MaaContextRunTask(c,"After",nullptr);return true;} void init(){MaaAgentServerRegisterCustomAction("Worker",start,nullptr);}',
+  );
+  const r = reg.resolve();
+  assert.ok(r.effects.some((e) => e.target === 'After'));
+  assert.equal(r.effects.filter((e) => e.op === 'controller').length, 1);
+  assert.equal(r.incomplete, false);
+});

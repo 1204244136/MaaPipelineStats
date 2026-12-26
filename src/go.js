@@ -246,6 +246,9 @@ function syntax(file, root) {
           call.guarded = blocks.length > 0;
           call.loop = blocks.some((b) => b.loop);
           call.dataLoop = blocks.some((b) => b.dataLoop);
+          call.filtered = blocks.some(
+            (b, i) => b.loop && blocks.slice(i + 1).some((x) => !x.loop && n.startIndex >= x.body),
+          );
           fn.calls.push(call);
           if (call.name === 'copy' && call.args[0]?.k === 'var')
             add(call.args[0].name, call.args[1], n.endIndex);
@@ -411,6 +414,7 @@ function literal(value) {
   return undefined;
 }
 
+const alternativeNames = Symbol('alternative next names');
 const unknown = { values: [], origin: 'computed' };
 const known = (v, origin = 'code', tags) => ({ values: [v], origin, tags });
 const sourceOf = (a, b) => (a?.origin === 'param' || b?.origin === 'param' ? 'param' : 'code');
@@ -564,6 +568,8 @@ function run(root, params, ctx) {
             if (typeof k === 'string' || Number.isSafeInteger(k)) {
               const options = [...new Set(a.values)];
               // Do not collapse alternative route names to a single successor.
+              if (k === 'Name' && options.length > 1)
+                obj[alternativeNames] = options.filter((x) => typeof x === 'string' && x);
               obj[k] = k === 'Name' && options.length > 1 ? undefined : a.values[0];
             }
           } else if (Array.isArray(obj)) {
@@ -712,6 +718,7 @@ function run(root, params, ctx) {
         effects.push({
           op: c.op,
           target: c.name,
+          repeated: repeat || c.loop,
           file: fn.unit.file,
           line: c.line,
           origin: 'code',
@@ -726,6 +733,8 @@ function run(root, params, ctx) {
         file: fn.unit.file,
         line: c.line,
         origin: first.origin,
+        repeated: repeat || (c.loop && first.origin !== 'param'),
+        decision: !!c.filtered,
         conditional,
         dynamic: c.args[0]?.k !== 'literal',
       };
@@ -745,6 +754,8 @@ function run(root, params, ctx) {
           const second = ev(c.args[1]);
           item.next = c.op === 'anchor' ? second.values : second.values[0];
           if (c.op === 'next' && Array.isArray(item.next)) {
+            const alternatives = item.next.flatMap((x) => x?.[alternativeNames] ?? []);
+            if (alternatives.length) item.routeCandidates = alternatives;
             item.next = item.next.map((x) =>
               x && typeof x === 'object' && Object.hasOwn(x, 'Name')
                 ? typeof x.Name !== 'string' || !x.Name
