@@ -8,7 +8,7 @@ const help = [
   'MaaPipelineStats · Node.js 22+',
   'Usage: node bin/cli.js [project] [options]',
   '',
-  '  --out <dir>             Write report.json, report.md, summary.svg and badge.svg',
+  '  --out <dir>             Write report.html, report.json, report.md, summary.svg and badge.svg',
   '  --json                  Print JSON instead of a human-readable summary',
   '  --interface <path>      Repository-relative interface.json or .jsonc',
   '  --resource <name>       Select a PI resource by name',

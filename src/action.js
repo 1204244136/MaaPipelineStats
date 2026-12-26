@@ -45,6 +45,9 @@ async function main() {
     }
     if (process.env.GITHUB_OUTPUT) {
       const outputs = {
+        ...Object.fromEntries(
+          Object.entries(report.agentBridge.firstDecisions).map(([key, n]) => ['entry-' + key + '-count', n]),
+        ),
         'independent-percent': ratio(report.agentBridge.independentShare),
         'participation-percent': ratio(report.agentBridge.participationShare),
         'expanded-builtin-percent': ratio(report.agentBridge.builtinShare),

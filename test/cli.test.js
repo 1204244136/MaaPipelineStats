@@ -18,7 +18,7 @@ test('CLI emits JSON on stdout and fails clearly on an invalid profile', () => {
   assert.match(fail.stderr.toString(), /Unknown controller/);
 });
 
-test('Action writes output variables, a job summary and four report files', (t) => {
+test('Action writes output variables, a job summary and five report files', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'maa-action-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const env = {
@@ -40,12 +40,25 @@ test('Action writes output variables, a job summary and four report files', (t) 
     JSON.parse(readFileSync(join(dir, 'reports', 'report.json'))).agentBridge.tasks[1].callbackTargets,
     ['CheckExport'],
   );
+  assert.match(readFileSync(env.GITHUB_OUTPUT, 'utf8'), /entry-pipeline-count=2\n/);
+  assert.match(readFileSync(join(dir, 'reports', 'report.html'), 'utf8'), /role="tooltip"/);
   assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /MaaPipelineDemo/);
-  for (const file of ['summary.svg', 'report.md', 'report.json', 'badge.svg']) {
+  for (const file of ['report.html', 'summary.svg', 'report.md', 'report.json', 'badge.svg']) {
     assert.ok(readFileSync(join(dir, 'reports', file)).length > 100);
   }
   assert.equal(
     spawnSync(process.execPath, [bundle], { env: { ...env, 'INPUT_REPORT-DIR': '../escape' } }).status,
     1,
   );
+});
+
+test('report HTML escapes project text in tasks, explanations and tooltips', async () => {
+  const { htmlReport } = await import('../src/html-report.js');
+  const r = JSON.parse(execFileSync(process.execPath, ['bin/cli.js', 'examples/demo', '--json']));
+  const value = '</script><img src=x onerror=alert(1)>';
+  r.project = r.agentBridge.tasks[0].name = r.agentBridge.tasks[0].firstDecision.explanation = value;
+  const html = htmlReport(r);
+  assert.equal(html.match(/<script>/g).length, 1);
+  assert.ok(!html.includes(value));
+  assert.ok(html.includes('&lt;/script&gt;&lt;img'));
 });

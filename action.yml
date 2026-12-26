@@ -23,6 +23,16 @@ inputs:
   exclude:
     description: Project-relative files or directories to exclude, one per line
 outputs:
+  entry-pipeline-count:
+    description: Selected tasks with Pipeline routing at the first decision
+  entry-agent-count:
+    description: Selected tasks with Agent control at the first decision
+  entry-joint-count:
+    description: Selected tasks with both forms of control at the first decision
+  entry-single-count:
+    description: Selected tasks with one visible operation at the first decision
+  entry-unknown-count:
+    description: Selected tasks with insufficient evidence at the first decision
   independent-percent:
     description: Tasks with Pipeline control alone as a percentage of selected tasks
   participation-percent:

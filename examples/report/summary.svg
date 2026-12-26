@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="335" viewBox="0 0 760 335" role="img" aria-labelledby="title desc">
-<title id="title">MaaPipelineDemo · MaaPipelineStats</title><desc id="desc">MaaPipelineDemo  ·  Base / ADB Pipeline 独立编排 50.0%  ·  参与编排 50.0%  ·  分母 4 个任务 Pipeline 独立 2  ·  共同编排 0  ·  Agent 编排 0  ·  单步 1  ·  待确认 1 Agent 回调  已定位 1  ·  未见 3  ·  待确认 0 展开后内置能力占比 55.6%  ·  有证据 3/4  ·  部分信息缺失 0 编排可判定 3/4  ·  注册匹配 1/1  ·  动态调用点解析 1/1 资源图任务平均内置占比  50.0%  ·  可判定 3/4 仅内置 1  ·  混合 1  ·  仅外部 1  ·  待确认 1 可达节点  7/9  ·  内置 3  ·  外部 2  ·  两者兼有 0 Pipeline 源码占比  59.1%  ·  Pipeline 854 B  ·  Agent 590 B 提示  1 个任务在资源图中证据不足或引用不完整，参见资源图明细。 </desc>
+<title id="title">MaaPipelineDemo · MaaPipelineStats</title><desc id="desc">MaaPipelineDemo  ·  Base / ADB 任务开始后谁选下一步？共 4 个任务 Pipeline 选下一步 2  ·  Agent 选下一步 0  ·  双方都选 0  ·  只见单步 1  ·  暂无法判断 1 Agent 调回 Pipeline 的任务 1/4  ·  未见 3  ·  未能确认 0 只见内置操作 1  ·  内置和外部都有 1  ·  只见外部操作 1  ·  证据不足 1 识别和动作中使用内置能力的比例 55.6%（按 3 个任务等权平均） 注册匹配 1/1  ·  动态调用点解析 1/1  ·  改图参数解析 —  ·  信息不全 0 个任务 资源图任务平均内置占比  50.0%  ·  可判定 3/4 仅内置 1  ·  混合 1  ·  仅外部 1  ·  待确认 1 可达节点  7/9  ·  内置 3  ·  外部 2  ·  两者兼有 0 Pipeline 源码占比  59.1%  ·  Pipeline 854 B  ·  Agent 590 B 提示  1 个任务在资源图中证据不足或引用不完整，参见资源图明细。 </desc>
 <style>text{font-family:Inter,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#142d41}.label{font-size:15px;font-weight:600}.small{font-size:13px;fill:#52687b}.value{font-size:43px;font-weight:700;letter-spacing:-1px}</style>
 <rect x=".5" y=".5" width="759" height="334" rx="16" fill="#fff" stroke="#d3dfe7"/>
 <path d="M33 34H48L56 26M48 34L56 42" fill="none" stroke="#087e72" stroke-width="3"/><g fill="#087e72"><circle cx="33" cy="34" r="4"/><circle cx="56" cy="26" r="4"/><circle cx="56" cy="42" r="4"/></g><text x="73" y="41" font-size="21" font-weight="700">MaaPipelineDemo</text>
 <text x="728" y="39" text-anchor="end" class="small">Base / ADB</text>
-<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/><text x="32" y="97" class="label">Pipeline 独立编排</text><text x="32" y="146" class="value" style="fill:#087e72">50.0%</text>
-<text x="32" y="174" class="small">可判定 3/4 个任务 · 逐任务等权</text><text x="410" y="97" class="label">Pipeline 参与编排</text><text x="410" y="146" class="value">50.0%</text>
-<text x="410" y="174" class="small">已定位业务回调 1 / 4 个任务</text><text x="32" y="220" class="label">编排分布</text><text x="728" y="220" class="small" text-anchor="end">展开后内置能力 55.6% · 源码占比 59.1% · 部分信息缺失 0 个任务</text><rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>
-<rect x="32" y="236" width="348" height="12" fill="#007d71"/><circle cx="37" cy="273" r="5" fill="#007d71"/><text x="51" y="278" class="label">Pipeline 独立　2</text>
-<rect x="380" y="236" width="0" height="12" fill="#4869b6"/><circle cx="181" cy="273" r="5" fill="#4869b6"/><text x="195" y="278" class="label">共同编排　0</text>
-<rect x="380" y="236" width="0" height="12" fill="#b85624"/><circle cx="325" cy="273" r="5" fill="#b85624"/><text x="339" y="278" class="label">Agent 编排　0</text>
-<rect x="380" y="236" width="174" height="12" fill="#8462a1"/><circle cx="469" cy="273" r="5" fill="#8462a1"/><text x="483" y="278" class="label">单步　1</text>
+<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/><text x="32" y="97" class="label">入口由 Pipeline 选下一步</text><text x="32" y="146" class="value" style="fill:#087e72">50.0%</text>
+<text x="32" y="174" class="small">2/4 个任务 · 后续仍可能使用 Agent</text><text x="410" y="97" class="label">Agent 调回 Pipeline 的任务</text><text x="410" y="146" class="value">1 / 4</text>
+<text x="410" y="174" class="small">其中启动子任务 1 个 · 未能确认回调 0 个</text><text x="32" y="220" class="label">入口选路分布</text><text x="728" y="220" class="small" text-anchor="end">内置操作平均占比 55.6% · 源码占比 59.1% · 部分信息缺失 0 个任务</text><rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>
+<rect x="32" y="236" width="348" height="12" fill="#007d71"/><circle cx="37" cy="273" r="5" fill="#007d71"/><text x="51" y="278" class="label">Pipeline　2</text>
+<rect x="380" y="236" width="0" height="12" fill="#4869b6"/><circle cx="181" cy="273" r="5" fill="#4869b6"/><text x="195" y="278" class="label">双方　0</text>
+<rect x="380" y="236" width="0" height="12" fill="#b85624"/><circle cx="325" cy="273" r="5" fill="#b85624"/><text x="339" y="278" class="label">Agent　0</text>
+<rect x="380" y="236" width="174" height="12" fill="#8462a1"/><circle cx="469" cy="273" r="5" fill="#8462a1"/><text x="483" y="278" class="label">只见单步　1</text>
 <rect x="554" y="236" width="174" height="12" fill="#8a9bac"/><circle cx="613" cy="273" r="5" fill="#8a9bac"/><text x="627" y="278" class="label">待确认　1</text>
 <text x="32" y="314" class="small">MaaPipelineStats</text><text x="728" y="314" class="small" text-anchor="end">静态分析 · 未展开运行时逻辑</text>
 </svg>

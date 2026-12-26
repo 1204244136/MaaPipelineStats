@@ -1,3 +1,4 @@
+import { labels, callbackText } from './entry.js';
 const categories = {
   builtin: ['仅内置', '#087e72'],
   mixed: ['混合', '#4774c6'],
@@ -21,7 +22,6 @@ const classes = {
   single: ['单步', '#8462a1'],
   unknown: ['待确认', '#8a9bac'],
 };
-const callbackLabels = { confirmed: '已定位', none: '未见', unresolved: '待确认' };
 const operationLabels = {
   task: '子任务',
   postTask: '投递任务',
@@ -39,83 +39,83 @@ const fractions = (x) => (x.total ? x.resolved + '/' + x.total : '—');
 const overview = (b) =>
   b
     ? [
-        'Pipeline 独立编排 ' +
-          percent(b.independentShare) +
-          '  ·  参与编排 ' +
-          percent(b.participationShare) +
-          '  ·  分母 ' +
-          b.total +
-          ' 个任务',
-        Object.entries(classes)
-          .map(([key, [label]]) => label + ' ' + b.kinds[key])
+        '任务开始后谁选下一步？共 ' + b.total + ' 个任务',
+        Object.entries(labels)
+          .map(([k, label]) => label + ' ' + b.firstDecisions[k])
           .join('  ·  '),
-        'Agent 回调  已定位 ' +
+        'Agent 调回 Pipeline 的任务 ' +
           b.callbacks.confirmed +
-          '  ·  未见 ' +
-          b.callbacks.none +
-          '  ·  待确认 ' +
-          b.callbacks.unresolved,
-        '展开后内置能力占比 ' +
-          percent(b.builtinShare) +
-          '  ·  有证据 ' +
-          b.assessed +
           '/' +
           b.total +
-          '  ·  部分信息缺失 ' +
-          b.partial,
-        '编排可判定 ' +
-          fractions(b.coverage.tasks) +
-          '  ·  注册匹配 ' +
+          '  ·  未见 ' +
+          b.callbacks.none +
+          '  ·  未能确认 ' +
+          b.callbacks.unresolved,
+        '只见内置操作 ' +
+          b.operationMix.builtinOnly +
+          '  ·  内置和外部都有 ' +
+          b.operationMix.mixed +
+          '  ·  只见外部操作 ' +
+          b.operationMix.externalOnly +
+          '  ·  证据不足 ' +
+          b.operationMix.unknown,
+        '识别和动作中使用内置能力的比例 ' +
+          percent(b.builtinShare) +
+          '（按 ' +
+          b.assessed +
+          ' 个任务等权平均）',
+        '注册匹配 ' +
           fractions(b.coverage.registrations) +
           '  ·  动态调用点解析 ' +
-          fractions(b.coverage.dynamicSites),
+          fractions(b.coverage.dynamicSites) +
+          '  ·  改图参数解析 ' +
+          fractions(b.coverage.mutationSites) +
+          '  ·  信息不全 ' +
+          b.partial +
+          ' 个任务',
       ]
     : [];
 function bridgeReport(b) {
   if (!b) return [];
   const lines = [
-    '**Pipeline 独立编排 ' +
-      percent(b.independentShare) +
-      '　｜　参与编排 ' +
-      percent(b.participationShare) +
-      '**',
+    '### 任务开始后，谁选下一步？',
     '',
-    '分母为选定的全部 ' + b.total + ' 个任务。参与编排包含独立和共同编排。单步和待确认仍留在分母内。',
-    '',
-    '| ' +
-      Object.values(classes)
-        .map((x) => x[0])
-        .join(' | ') +
-      ' |',
+    '| ' + Object.values(labels).join(' | ') + ' |',
     '| ---: | ---: | ---: | ---: | ---: |',
     '| ' +
-      Object.keys(classes)
-        .map((k) => b.kinds[k])
+      Object.keys(labels)
+        .map((k) => b.firstDecisions[k])
         .join(' | ') +
       ' |',
+    '',
+    '共 ' +
+      b.total +
+      ' 个任务。沿入口跳过空转，找到第一处有效选路就停止归因。后面的公共组件仍计入全路径。单步仅表示看见一个操作边界。',
     '',
     ...overview(b)
       .slice(2)
-      .flatMap((x) => [x, '']),
-    '按任务去重，调用子任务 ' +
+      .flatMap((v) => [v, '']),
+    'Agent 启动子任务的有 ' +
       b.callbackModes.task +
-      ' 个，单独识别 ' +
+      ' 个，调用单独识别的有 ' +
       b.callbackModes.recognition +
-      ' 个，单独动作 ' +
+      ' 个，调用单独动作的有 ' +
       b.callbackModes.action +
-      ' 个。同一任务可有多种调用。未见表示在已分析范围内未发现业务回调。',
+      ' 个。可重叠。通知和改配置不计入回调。',
+    '',
+    '内置比例按每个任务的内置识别和动作数除以内置、外部组件或命令、代码直接操作三类的总数，再对有操作的任务取平均。只统计能找到的操作。',
     '',
     '### 任务明细与回调',
     '',
-    '| 任务 | 编排 | 业务回调 | 新增节点 | 内置 / 外部 / 直接 | 内置占比 | 未决项 |',
+    '| 任务 | 入口选路 | Agent 调回了什么 | 新增节点 | 内置 / 外部 / 直接 | 内置占比 | 未决项 |',
     '| --- | --- | --- | ---: | ---: | ---: | ---: |',
     ...b.tasks.map(
       (t) =>
         '| ' +
         [
           md(t.name),
-          classes[t.classification][0],
-          callbackLabels[t.callback],
+          labels[t.firstDecision.owner],
+          callbackText(t),
           t.additionalCount,
           [t.builtin, t.custom, t.direct].join(' / '),
           percent(t.builtinShare),
@@ -126,11 +126,27 @@ function bridgeReport(b) {
     '',
     '新增节点只统计相对于同一默认配置多找到的资源节点。内置占比按已发现的能力计算，未决项可能影响结果。',
     '',
-    '<details><summary>逐项查看编排证据、回调和未决项</summary>',
+    '<details><summary>全路径统计和逐任务证据</summary>',
+    '',
+    '沿所有可达路径，只见 Pipeline 控制且无未决项的有 ' +
+      b.kinds.pipeline +
+      '/' +
+      b.total +
+      '（' +
+      percent(b.independentShare) +
+      '），包含双方控制的共 ' +
+      (b.kinds.pipeline + b.kinds.joint) +
+      '/' +
+      b.total +
+      '（' +
+      percent(b.participationShare) +
+      '）。公共组件可能影响多项任务。',
+    '',
     '',
   ];
   for (const t of b.tasks) {
     lines.push('#### ' + md(t.name) + ' · ' + md(t.entry), '');
+    lines.push('- 入口　' + md(t.firstDecision.explanation), '- 全路径　' + classes[t.classification][0]);
     if (t.classification === 'unknown' && !t.partial) lines.push('- 尚无足够的有效操作或编排证据。');
     if (t.pipelineEvidence.length)
       lines.push(
@@ -350,9 +366,17 @@ export function chart(r) {
   const b = r.agentBridge;
   const title = xml(shorten(r.project, 28));
   let cursor = 32;
+  const parts = b ? b.firstDecisions : r.kinds;
+  const groupLabels = {
+    pipeline: 'Pipeline',
+    joint: '双方',
+    agent: 'Agent',
+    single: '只见单步',
+    unknown: '待确认',
+  };
   const blocks = Object.entries(b ? classes : categories)
     .map(([key, [label, color]], i) => {
-      const width = total ? ((b ?? r).kinds[key] / total) * 696 : 0;
+      const width = total ? (parts[key] / total) * 696 : 0;
       const x = 32 + (b ? 144 : 176) * i;
       const block =
         '<rect x="' + cursor + '" y="236" width="' + width + '" height="12" fill="' + color + '"/>';
@@ -367,9 +391,9 @@ export function chart(r) {
         '<text x="' +
         (x + 19) +
         '" y="278" class="label">' +
-        label +
+        (b ? groupLabels[key] : label) +
         '　' +
-        (b ?? r).kinds[key] +
+        parts[key] +
         '</text>'
       );
     })
@@ -393,24 +417,28 @@ export function chart(r) {
     '</text>\n' +
     '<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/>' +
     '<text x="32" y="97" class="label">' +
-    (b ? 'Pipeline 独立编排' : '任务平均内置占比') +
+    (b ? '入口由 Pipeline 选下一步' : '任务平均内置占比') +
     '</text><text x="32" y="146" class="value" style="fill:#087e72">' +
-    percent(b ? b.independentShare : r.builtinShare) +
+    percent(b ? (total ? parts.pipeline / total : null) : r.builtinShare) +
     '</text>\n' +
-    '<text x="32" y="174" class="small">可判定 ' +
-    (b ? fractions(b.coverage.tasks) : coverage(r)) +
-    ' 个任务 · 逐任务等权</text>' +
+    '<text x="32" y="174" class="small">' +
+    (b
+      ? parts.pipeline + '/' + total + ' 个任务 · 后续仍可能使用 Agent'
+      : '可判定 ' + coverage(r) + ' 个任务') +
+    '</text>' +
     '<text x="410" y="97" class="label">' +
-    (b ? 'Pipeline 参与编排' : 'Pipeline 源码占比') +
+    (b ? 'Agent 调回 Pipeline 的任务' : 'Pipeline 源码占比') +
     '</text><text x="410" y="146" class="value">' +
-    percent(b ? b.participationShare : r.sources.pipelineShare) +
+    (b ? b.callbacks.confirmed + ' / ' + total : percent(r.sources.pipelineShare)) +
     '</text>\n' +
     '<text x="410" y="174" class="small">' +
-    (b ? '已定位业务回调 ' + b.callbacks.confirmed + ' / ' + total + ' 个任务' : '按源码字节数统计') +
-    '</text>' +
-    '<text x="32" y="220" class="label">编排分布</text><text x="728" y="220" class="small" text-anchor="end">' +
     (b
-      ? '展开后内置能力 ' +
+      ? '其中启动子任务 ' + b.callbackModes.task + ' 个 · 未能确认回调 ' + b.callbacks.unresolved + ' 个'
+      : '按源码字节数统计') +
+    '</text>' +
+    '<text x="32" y="220" class="label">入口选路分布</text><text x="728" y="220" class="small" text-anchor="end">' +
+    (b
+      ? '内置操作平均占比 ' +
         percent(b.builtinShare) +
         ' · 源码占比 ' +
         percent(r.sources.pipelineShare) +
@@ -427,16 +455,19 @@ export function chart(r) {
 
 export function badge(r) {
   const value = r.agentBridge
-    ? percent(r.agentBridge.participationShare) + ' · ' + fractions(r.agentBridge.coverage.tasks)
+    ? r.agentBridge.firstDecisions.pipeline + ' / ' + r.agentBridge.total
     : percent(r.builtinShare) + ' · ' + coverage(r);
   const width = 20 + value.length * 7;
+  const description = r.agentBridge ? '入口由 Pipeline 选下一步的任务数 ' : '资源图内置占比和可判定任务数 ';
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" width="' +
     (width + 113) +
-    '" height="22" role="img" aria-label="Pipeline 参与编排与可判定任务数 ' +
+    '" height="22" role="img" aria-label="' +
+    description +
     value +
     '">' +
-    '<title>Pipeline 参与编排与可判定任务数 ' +
+    '<title>' +
+    description +
     value +
     '</title>' +
     '<rect width="115" height="22" fill="#243e50"/><rect x="113" width="' +
@@ -444,7 +475,9 @@ export function badge(r) {
     '" height="22" fill="' +
     ((r.agentBridge ? r.agentBridge.coverage.tasks.resolved : r.assessed) ? '#087e72' : '#64748b') +
     '"/>' +
-    '<g fill="white" font-family="Verdana,sans-serif" font-size="11" text-anchor="middle"><text x="56.5" y="15">Pipeline flow</text>' +
+    '<g fill="white" font-family="Verdana,sans-serif" font-size="11" text-anchor="middle"><text x="56.5" y="15">' +
+    (r.agentBridge ? 'Pipeline first' : 'Built-in') +
+    '</text>' +
     '<text x="' +
     (113 + width / 2) +
     '" y="15">' +

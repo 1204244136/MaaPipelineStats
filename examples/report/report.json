@@ -145,6 +145,19 @@
       "single": 1,
       "unknown": 1
     },
+    "firstDecisions": {
+      "pipeline": 2,
+      "joint": 0,
+      "agent": 0,
+      "single": 1,
+      "unknown": 1
+    },
+    "operationMix": {
+      "builtinOnly": 1,
+      "mixed": 1,
+      "externalOnly": 1,
+      "unknown": 1
+    },
     "callbacks": {
       "confirmed": 1,
       "none": 3,
@@ -176,6 +189,11 @@
         "resolved": 1,
         "total": 1,
         "rate": 1
+      },
+      "mutationSites": {
+        "resolved": 0,
+        "total": 0,
+        "rate": null
       }
     },
     "relationshipCount": 1,
@@ -185,6 +203,16 @@
         "name": "领取奖励",
         "entry": "ClaimStart",
         "classification": "pipeline",
+        "firstDecision": {
+          "owner": "pipeline",
+          "node": "ClaimStart",
+          "next": [
+            "ClaimReward",
+            "AlreadyClaimed"
+          ],
+          "components": [],
+          "explanation": "ClaimStart 按配置转向 ClaimReward、AlreadyClaimed。"
+        },
         "callback": "none",
         "callbackModes": {},
         "callbackTargets": [],
@@ -214,12 +242,22 @@
         "baseReachable": 3,
         "relationships": [],
         "diagnostics": [],
-        "profileIssues": []
+        "profileIssues": [],
+        "operationMix": "builtinOnly"
       },
       {
         "name": "导出识别结果",
         "entry": "FindRecord",
         "classification": "pipeline",
+        "firstDecision": {
+          "owner": "pipeline",
+          "node": "FindRecord",
+          "next": [
+            "Forward"
+          ],
+          "components": [],
+          "explanation": "FindRecord 按配置转向 Forward。"
+        },
         "callback": "confirmed",
         "callbackModes": {
           "task": 1
@@ -291,12 +329,20 @@
           }
         ],
         "diagnostics": [],
-        "profileIssues": []
+        "profileIssues": [],
+        "operationMix": "mixed"
       },
       {
         "name": "调用脚本",
         "entry": "RunScript",
         "classification": "single",
+        "firstDecision": {
+          "owner": "single",
+          "node": "RunScript",
+          "next": [],
+          "components": [],
+          "explanation": "RunScript 只见一次识别或动作，未见多步选路。"
+        },
         "callback": "none",
         "callbackModes": {},
         "callbackTargets": [],
@@ -316,12 +362,20 @@
         "baseReachable": 1,
         "relationships": [],
         "diagnostics": [],
-        "profileIssues": []
+        "profileIssues": [],
+        "operationMix": "externalOnly"
       },
       {
         "name": "预留入口",
         "entry": "Placeholder",
         "classification": "unknown",
+        "firstDecision": {
+          "owner": "unknown",
+          "node": "Placeholder",
+          "next": [],
+          "components": [],
+          "explanation": "入口没有可确认的有效步骤。"
+        },
         "callback": "none",
         "callbackModes": {},
         "callbackTargets": [],
@@ -341,7 +395,8 @@
         "baseReachable": 1,
         "relationships": [],
         "diagnostics": [],
-        "profileIssues": []
+        "profileIssues": [],
+        "operationMix": "unknown"
       }
     ],
     "parse": {

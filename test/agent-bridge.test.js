@@ -338,3 +338,69 @@ test('an empty project has no apparent coverage and all selected tasks stay in t
   assert.equal(r.kinds.unknown, 1);
   assert.equal(r.coverage.dynamicSites.rate, null);
 });
+
+test('first decision is local, while callback and whole-path evidence remain transitive', () => {
+  const nodes = {
+    Start: { next: ['Gate', 'Exit'] },
+    Gate: { recognition: 'OCR', next: 'Shared' },
+    Exit: { action: 'StopTask' },
+    Shared: start,
+    Child: { action: 'Click', next: 'Done' },
+    Done: { action: 'Swipe' },
+  };
+  const result = analyzeAgentBridge({
+    nodes,
+    entries: ['Start', 'Shared', 'Done', 'Exit'].map((entry) => ({ entry, name: entry })),
+    registrations: [reg('action', 'Worker', [{ op: 'task', target: 'Child' }], { control: true })],
+  });
+  assert.deepEqual(result.firstDecisions, { pipeline: 1, agent: 1, joint: 0, single: 1, unknown: 1 });
+  assert.equal(result.tasks[0].classification, 'joint');
+  assert.equal(result.tasks[0].firstDecision.node, 'Gate');
+  assert.equal(result.tasks[1].firstDecision.owner, 'agent');
+  assert.equal(result.tasks[0].callback, 'confirmed');
+  assert.deepEqual(result.operationMix, { builtinOnly: 1, mixed: 2, externalOnly: 0, unknown: 1 });
+});
+test('an injected parameter choice is joint, an unresolved entry stays unknown', () => {
+  const nodes = { Start: start, A: { recognition: 'OCR' }, B: { action: 'Click' } };
+  const t = analyze(
+    nodes,
+    [{ op: 'task', origin: 'param', target: 'Holder', override: { Holder: { next: ['A', 'B'] } } }],
+    { control: true },
+  );
+  assert.equal(t.firstDecision.owner, 'joint');
+  assert.deepEqual(t.firstDecision.next, ['A', 'B']);
+  assert.equal(
+    analyze(nodes, [{ op: 'task', target: null, dynamic: true, possibleTargets: ['A', 'Missing'] }])
+      .firstDecision.owner,
+    'unknown',
+  );
+  assert.deepEqual(
+    analyze(nodes, [{ op: 'task', target: null, dynamic: true, possibleTargets: ['A', 'Missing'] }])
+      .callbackTargets,
+    [],
+  );
+  assert.equal(analyze({ Start: start }, [{ op: 'notify', target: 'Notice' }]).firstDecision.owner, 'single');
+});
+test('transparent parameter forwarding follows one target, and cycles terminate', () => {
+  const nodes = { Start: start, A: { action: 'Click', next: 'B' }, B: { action: 'Swipe' } };
+  const forward = (target) =>
+    analyze(nodes, [{ op: 'task', origin: 'param', target }], { transparent: true });
+  assert.equal(forward('A').firstDecision.node, 'A');
+  assert.equal(forward('Start').firstDecision.owner, 'unknown');
+  assert.equal(analyze(nodes, [{ op: 'task', target: 'A' }]).firstDecision.owner, 'agent');
+});
+
+test('route resolution and dynamic calls have separate denominators', () => {
+  const r = analyzeAgentBridge({
+    nodes: { Start: start, End: { action: 'Click' } },
+    entries: [{ name: 'R', entry: 'Start' }],
+    registrations: [
+      reg('action', 'Worker', [
+        { op: 'next', target: 'Start', dynamic: true, line: 1 },
+        { op: 'task', target: 'End', dynamic: true, line: 2 },
+      ]),
+    ],
+  });
+  assert.deepEqual(r.coverage.mutationSites, { total: 1, resolved: 0, rate: 0 });
+  assert.deepEqual(r.coverage.dynamicSites, { total: 1, resolved: 1, rate: 1 });
+});

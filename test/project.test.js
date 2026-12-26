@@ -158,6 +158,7 @@ test('untrusted labels cannot inject SVG, Markdown or workflow commands', (t) =>
   });
   const result = inspectProject(dir);
   writeReports(join(dir, 'out'), result);
+  assert.doesNotMatch(readFileSync(join(dir, 'out/report.html'), 'utf8'), /<script>/);
   assert.doesNotMatch(chart(result), /<script>/);
   assert.doesNotMatch(markdownReport(result), /<script>|!\[|@user|\n::error/);
   const json = JSON.parse(readFileSync(join(dir, 'out/report.json')));

@@ -32,11 +32,12 @@ const unquote = (raw) => {
 
 function fields(type) {
   const tags = new Map();
-  for (const item of type?.descendantsOfType('field_declaration') ?? []) {
+  for (const item of children(type?.namedChildren.find((n) => n.type === 'field_declaration_list'))) {
     const name = field(item, 'name')?.text;
     if (!name) continue;
     const tag = field(item, 'tag')?.text.match(/json:"([^,"]*)/)?.[1];
-    tags.set(name, tag || name);
+    const t = field(item, 'type');
+    tags.set(name, { key: tag || name, type: t?.type === 'struct_type' ? fields(t) : typeName(t) });
   }
   return tags;
 }
@@ -84,13 +85,20 @@ function syntax(file, root) {
       case 'literal_element':
       case 'unary_expression':
         e = expr(field(n, 'operand') ?? n.firstNamedChild);
+        if (n.type === 'unary_expression' && field(n, 'operator')?.text === '-')
+          e = { k: 'negate', value: e };
         break;
       case 'index_expression':
         e = { k: 'at', base: expr(field(n, 'operand')), index: expr(field(n, 'index')) };
         break;
       case 'binary_expression':
-        if (field(n, 'operator')?.text === '+')
-          e = { k: 'add', a: expr(field(n, 'left')), b: expr(field(n, 'right')) };
+        if (['+', '-'].includes(field(n, 'operator')?.text))
+          e = {
+            k: 'add',
+            minus: field(n, 'operator')?.text === '-',
+            a: expr(field(n, 'left')),
+            b: expr(field(n, 'right')),
+          };
         break;
       case 'composite_literal':
         e = { ...expr(field(n, 'body')), type: typeName(field(n, 'type')) };
@@ -102,6 +110,9 @@ function syntax(file, root) {
             v.type === 'keyed_element' ? [expr(field(v, 'key')), expr(field(v, 'value'))] : [null, expr(v)],
           ),
         };
+        break;
+      case 'func_literal':
+        e = { k: 'closure', args: argumentsOf(field(n, 'parameters')), start: n.startIndex, end: n.endIndex };
         break;
       case 'call_expression': {
         const fn = field(n, 'function')?.text ?? '';
@@ -121,6 +132,43 @@ function syntax(file, root) {
       case 'identifier':
       case 'field_identifier':
         e = { k: 'var', name: n.text, at: n.startIndex };
+        // Narrow a scalar inside an explicit guard or after a returning guard.
+        for (
+          let parent = n.parent;
+          parent && parent.type !== 'function_declaration' && parent.type !== 'method_declaration';
+          parent = parent.parent
+        ) {
+          const check = (guard, positive) => {
+            if (guard?.type !== 'if_statement') return;
+            const cond = field(guard, 'condition');
+            if (cond?.type !== 'binary_expression' || field(cond, 'left')?.text !== e.name) return;
+            const rhs = field(cond, 'right'),
+              op = field(cond, 'operator')?.text;
+            if (
+              !['==', '!='].includes(op) ||
+              !['int_literal', 'interpreted_string_literal'].includes(rhs?.type)
+            )
+              return;
+            (e.guards ??= []).push({
+              at: guard.startIndex,
+              eq: (op === '==') === positive,
+              value: unquote(rhs.text),
+            });
+          };
+          if (parent.type === 'if_statement' && field(parent, 'consequence')?.startIndex <= n.startIndex)
+            check(parent, n.startIndex < field(parent, 'consequence').endIndex);
+          if (parent.type === 'statement_list' || parent.type === 'block') {
+            for (const prev of children(parent)) {
+              if (prev.startIndex >= n.startIndex) break;
+              if (
+                prev.type === 'if_statement' &&
+                !field(prev, 'alternative') &&
+                /^\{\s*return\b[^{}]*\s*\}$/.test(field(prev, 'consequence')?.text)
+              )
+                check(prev, false);
+            }
+          }
+        }
         break;
     }
     cache.set(n.id, e ?? null);
@@ -221,8 +269,8 @@ function syntax(file, root) {
           continue;
         }
         if (n.type === 'return_statement') {
-          const val = expr(n.firstNamedChild?.firstNamedChild);
-          if (val) fn.returns.push(val);
+          const expressions = children(n.firstNamedChild).map(expr);
+          if (expressions.length) fn.returns.push(expressions);
           continue;
         }
         if (n.type === 'range_clause') {
@@ -249,12 +297,19 @@ function syntax(file, root) {
         names.forEach((id, i) => {
           const rhs = vals[i];
           if (type) fn.types.set(id.text, type.type === 'struct_type' ? fields(type) : typeName(type));
+          if (!rhs && type?.type === 'array_type')
+            add(id.text, { k: 'array', length: expr(field(type, 'length')) }, n.endIndex);
           if (rhs?.type === 'func_literal') {
             const reg = rhs
               .descendantsOfType('call_expression')
               .find((x) => /RegisterCustom(Action|Recognition)$/.test(field(x, 'function')?.text ?? ''));
             if (reg) fn.wrappers.set(id.text, tail(field(reg, 'function').text));
-          } else if (rhs) add(id.text, expr(rhs), n.endIndex);
+          } else if (rhs) {
+            const value = expr(rhs);
+            if (value?.type && !type) fn.types.set(id.text, value.type);
+            add(id.text, value, n.endIndex);
+          } else if (i > 0 && vals.length === 1 && vals[0].type === 'call_expression')
+            add(id.text, { k: 'result', call: expr(vals[0]), index: i }, n.endIndex);
         });
       }
     }
@@ -381,9 +436,26 @@ function run(root, params, ctx) {
         return known(e.value);
       case 'var': {
         const def = fn.locals.get(e.name)?.findLast((d) => d.at <= e.at);
-        if (def) return ev(def.value);
-        if (scope.has(e.name)) return scope.get(e.name);
-        return ev(fn.unit.g.globals.get(e.name));
+        const value = def ? ev(def.value) : (scope.get(e.name) ?? ev(fn.unit.g.globals.get(e.name)));
+        if (!e.guards) return value;
+        return {
+          ...value,
+          values: value.values.filter((x) =>
+            e.guards.every((g) => g.at < (def?.at ?? 0) || (x === g.value) === g.eq),
+          ),
+        };
+      }
+      case 'negate': {
+        const a = ev(e.value);
+        return values(
+          a.values.filter(Number.isSafeInteger).map((x) => -x),
+          a.origin,
+        );
+      }
+      case 'array': {
+        const n = ev(e.length).values[0];
+        if (!Number.isSafeInteger(n) || n < 0 || n > cap) return unknown;
+        return known(Array(n).fill(undefined));
       }
       case 'decode': {
         const input = e.custom ? known(params, 'param') : ev(e.source);
@@ -401,7 +473,9 @@ function run(root, params, ctx) {
         const lib = fn.unit.packages.get(e.base?.name);
         if (lib && lib.globals.has(e.name)) return ev(lib.globals.get(e.name));
         const base = ev(e.base),
-          key = base.tags?.get(e.name) ?? e.name;
+          spec = base.tags?.get(e.name),
+          key = spec?.key ?? e.name;
+        if (key === '-') return unknown;
         const found = [];
         for (const v of base.values)
           if (v != null && typeof v === 'object') {
@@ -410,11 +484,22 @@ function run(root, params, ctx) {
               : Object.keys(v).find((k) => k.toLowerCase() === key.toLowerCase());
             if (actual !== undefined) found.push(v[actual]);
           }
-        return values(found, base.origin);
+        const tags = spec?.type instanceof Map ? spec.type : fn.unit.g.tags.get(spec?.type);
+        return values(found, base.origin, tags);
       }
       case 'at': {
         const base = ev(e.base),
           i = ev(e.index);
+        if (
+          (!i.values.length || i.values.every((k) => k === '')) &&
+          base.values.length === 1 &&
+          base.values[0] &&
+          typeof base.values[0] === 'object'
+        ) {
+          const options = Object.values(base.values[0]);
+          if (options.length && options.length <= cap && options.every((x) => typeof x === 'string' && x))
+            return { ...unknown, candidates: options };
+        }
         return values(
           base.values.flatMap((v) =>
             v == null ? [] : i.values.filter((k) => Object.hasOwn(v, k)).map((k) => v[k]),
@@ -425,6 +510,8 @@ function run(root, params, ctx) {
       case 'add': {
         const a = ev(e.a),
           b = ev(e.b);
+        if (!e.minus && b.candidates && a.values.length === 1 && typeof a.values[0] === 'string')
+          return { ...unknown, candidates: b.candidates.map((v) => a.values[0] + v) };
         if (a.values.length * b.values.length > cap) {
           incomplete = true;
           return unknown;
@@ -432,18 +519,33 @@ function run(root, params, ctx) {
         return values(
           a.values.flatMap((x) =>
             b.values
-              .filter((y) => typeof x === 'string' && typeof y === 'string' && x.length + y.length < 2048)
-              .map((y) => x + y),
+              .filter(
+                (y) =>
+                  (!e.minus &&
+                    typeof x === 'string' &&
+                    typeof y === 'string' &&
+                    x.length + y.length < 2048) ||
+                  (Number.isSafeInteger(x) && Number.isSafeInteger(y)),
+              )
+              .map((y) => (e.minus ? x - y : x + y)),
           ),
           sourceOf(a, b),
         );
       }
       case 'range': {
+        // Expand alternatives only while iterating, without shifting array indices.
+        if (!e.key && e.source?.k === 'collection' && e.source.items.every(([key]) => !key)) {
+          const fields = e.source.items.slice(0, cap).map(([, item]) => ev(item));
+          const all = fields.flatMap((x) => x.values);
+          if (e.source.items.length > cap || all.length > cap) incomplete = true;
+          return values(all, fields.some((x) => x.origin === 'param') ? 'param' : 'code');
+        }
         const items = ev(e.source),
           out = [];
         for (const x of items.values) {
           if (!x || typeof x !== 'object') continue;
-          out.push(...(e.key ? Object.keys(x) : Object.values(x)).slice(0, cap + 1));
+          const selected = e.key ? (Array.isArray(x) ? [...x.keys()] : Object.keys(x)) : Object.values(x);
+          out.push(...selected.slice(0, cap + 1));
           if (out.length > cap) {
             incomplete = true;
             break;
@@ -459,47 +561,95 @@ function run(root, params, ctx) {
           origin = sourceOf(a, { origin });
           if (key) {
             const k = ev(key).values[0] ?? key.name;
-            if (typeof k === 'string') obj[k] = a.values[0];
-          } else if (Array.isArray(obj)) obj.push(a.values[0]);
+            if (typeof k === 'string' || Number.isSafeInteger(k)) {
+              const options = [...new Set(a.values)];
+              // Do not collapse alternative route names to a single successor.
+              obj[k] = k === 'Name' && options.length > 1 ? undefined : a.values[0];
+            }
+          } else if (Array.isArray(obj)) {
+            obj.push(a.values[0]);
+          }
         }
         if (e.items.length > cap) incomplete = true;
         return known(obj, origin);
       }
       case 'call': {
-        if (['string', 'TrimSpace', '[]byte', 'Clone', 'append', 'Sprintf', 'Join'].includes(e.name)) {
+        if (e.name === 'Itoa' && !e.callee && e.args.length === 1) {
+          const a = ev(e.args[0]);
+          return values(a.values.filter(Number.isSafeInteger).map(String), a.origin);
+        }
+        if (e.name === 'Sprintf' && !e.callee) {
+          const format = ev(e.args[0]);
+          const fmt = format.values[0];
+          if (format.values.length !== 1 || typeof fmt !== 'string' || fmt.length > 2048) return unknown;
+          // Only accept formats whose arity and operand types can be checked.
+          const chunks = fmt.split(/(%[%sd])/);
+          if (chunks.some((chunk, i) => !(i % 2) && chunk.includes('%'))) return unknown;
+          let text = [chunks[0]],
+            origin = format.origin,
+            index = 1;
+          for (let i = 1; i < chunks.length; i += 2) {
+            const spec = chunks[i];
+            const arg = spec === '%%' ? known('%') : ev(e.args[index++]);
+            if (
+              !arg.values.length ||
+              arg.values.some((x) => (spec === '%d' ? !Number.isSafeInteger(x) : typeof x !== 'string'))
+            )
+              return unknown;
+            if (text.length * arg.values.length > cap) {
+              incomplete = true;
+              return unknown;
+            }
+            origin = sourceOf(arg, { origin });
+            text = text.flatMap((x) => arg.values.map((y) => x + y + chunks[i + 1]));
+            if (text.some((x) => x.length > 2048)) return unknown;
+          }
+          return index === e.args.length ? values(text, origin) : unknown;
+        }
+        if (['string', 'TrimSpace', '[]byte', 'Clone', 'append', 'Join'].includes(e.name)) {
           const a = ev(e.args[0]);
           if (e.name === 'append') {
             const b = ev(e.args[1]);
             return known([...a.values.flat(1), ...b.values.flat(1)].slice(0, cap), sourceOf(a, b));
           }
-          if (e.name === 'Sprintf') {
-            const b = ev(e.args[1]),
-              fmt = a.values[0];
-            if (typeof fmt !== 'string' || !/^([^%]*%s[^%]*)$/.test(fmt)) return unknown;
-            return values(
-              b.values.filter((x) => typeof x === 'string').map((x) => fmt.replace('%s', () => x)),
-              sourceOf(a, b),
-            );
-          }
           if (e.name === 'Join') return unknown;
+          if (e.name === 'TrimSpace' && a.origin === 'param' && a.values.some((v) => typeof v === 'object'))
+            return a;
+          if (e.name === 'TrimSpace')
+            return values(
+              a.values.filter((x) => typeof x === 'string').map((x) => x.trim()),
+              a.origin,
+            );
           return a;
         }
 
-        if (e.callee) {
-          const child = e.callee,
-            bound = bind(child, e.args.map(ev));
-          // Prefer the populated struct returned on the success path over a zero value.
-          let out = unknown;
-          for (const ret of child.returns) {
-            if (ret.k === 'var' && ret.name === 'nil') continue;
-            const v = evalExpr(ret, child, bound, depth + 1);
-            if (v.values.length) out = v;
-          }
-          return out;
-        }
+        return returned(e, 0);
       }
+      case 'result':
+        return returned(e.call, e.index);
     }
     return unknown;
+
+    function returned(call, index) {
+      const child = call.callee;
+      if (!child) return unknown;
+      const bound = bind(child, call.args.map(ev));
+      const results = [];
+      for (const row of child.returns) {
+        const ret = row[index];
+        if (!ret || (ret.k === 'var' && ret.name === 'nil')) continue;
+        const value = evalExpr(ret, child, bound, depth + 1);
+        if (value.candidates) return value;
+        if (value.values.length) results.push(value);
+      }
+      // Struct parsers may return an empty value on error before the populated
+      // success path. Scalar helpers can have several finite return values.
+      if (!results.length || results.some((r) => r.values.some((v) => typeof v === 'object')))
+        return results.at(-1) ?? unknown;
+      const found = [...new Set(results.flatMap((r) => r.values))];
+      if (found.length > cap) incomplete = true;
+      return values(found, results.some((r) => r.origin === 'param') ? 'param' : 'code');
+    }
   }
   function bind(fn, args) {
     return new Map(
@@ -522,8 +672,35 @@ function run(root, params, ctx) {
         break;
       }
       if (['ClearHitCount', 'GetHitCount'].includes(c.name)) utility = true;
+      if (c.callee && c.args.some((x) => x?.k === 'closure')) {
+        const child = c.callee;
+        const bindings = bind(
+          child,
+          c.args.map((x) => evalExpr(x, fn, scope)),
+        );
+        for (const [index, closure] of c.args.entries()) {
+          if (closure?.k !== 'closure') continue;
+          const calls = child.calls.filter((call) => call.fn === child.args[index]?.name);
+          for (const [j, param] of closure.args.entries()) {
+            const supplied = calls.map((call) => evalExpr(call.args[j], child, bindings));
+            if (!supplied.length || supplied.some((x) => !x.values.length)) continue;
+            const candidates = [...new Set(supplied.flatMap((x) => x.values))];
+            if (candidates.length > cap) {
+              incomplete = true;
+              continue;
+            }
+            const value = values(candidates, supplied.some((x) => x.origin === 'param') ? 'param' : 'code');
+            for (const inner of fn.calls)
+              if (inner.at > closure.start && inner.at < closure.end) {
+                if (!scope.has(inner)) scope.set(inner, new Map());
+                scope.get(inner).set(param.name, value);
+              }
+          }
+        }
+      }
       if (!c.op && !c.callee?.active) continue;
-      const ev = (x) => evalExpr(x, fn, scope);
+      const local = scope.has(c) ? new Map([...scope, ...scope.get(c)]) : scope;
+      const ev = (x) => evalExpr(x, fn, local);
       const conditional = branch || c.conditional || c.guarded,
         repeat = loop || c.dataLoop;
       if (c.callee) {
@@ -563,9 +740,22 @@ function run(root, params, ctx) {
       if (!targets.length) targets.push(null);
       for (const target of targets) {
         const item = { ...base, target };
+        if (!target && first.candidates) item.possibleTargets = first.candidates;
         if (c.op === 'next' || c.op === 'anchor') {
           const second = ev(c.args[1]);
           item.next = c.op === 'anchor' ? second.values : second.values[0];
+          if (c.op === 'next' && Array.isArray(item.next)) {
+            item.next = item.next.map((x) =>
+              x && typeof x === 'object' && Object.hasOwn(x, 'Name')
+                ? typeof x.Name !== 'string' || !x.Name
+                  ? null
+                  : x.Anchor
+                    ? { name: x.Name, anchor: true }
+                    : x.Name
+                : x,
+            );
+            if (item.next.some((x) => !x)) item.next = undefined;
+          }
           control = true;
         } else {
           const override = ev(c.args[c.op === 'recognition' ? 2 : c.op === 'action' ? 3 : 1]).values[0];

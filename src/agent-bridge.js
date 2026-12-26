@@ -2,6 +2,7 @@ import { applyOverride, describe, typeOf, candidates } from './graph.js';
 // Project custom components may call the Pipeline API back through their Agent
 // context. Resolvers are produced by language front ends and only summarize
 // syntax; this module connects those summaries to statically known Pipeline nodes.
+import { entryDecision } from './entry.js';
 const object = (value) => value != null && typeof value === 'object' && !Array.isArray(value);
 const list = (value) => (value == null ? [] : Array.isArray(value) ? value : [value]);
 const opType = typeOf;
@@ -268,6 +269,7 @@ function trace(entry, base, env) {
         conditional: !!effect.conditional,
         dynamic: !!effect.dynamic,
       };
+      if (effect.possibleTargets) e.possibleTargets = effect.possibleTargets.filter((x) => raw(x));
       if (
         op === 'notify' &&
         target &&
@@ -284,11 +286,15 @@ function trace(entry, base, env) {
         e.status = valid(target) && valid(next?.[0]) ? 'mutation' : 'unresolved';
         if (e.status === 'mutation') {
           e.next = next;
+          e.changesRoute = true;
           assign(target, next[0]);
           reasons.add(name);
         }
       } else if (op === 'override' || op === 'next') {
-        if (op === 'next' && valid(target) && Array.isArray(next)) override = { [target]: { next } };
+        if (op === 'next' && valid(target) && Array.isArray(next)) {
+          e.next = next;
+          override = { [target]: { next } };
+        }
         e.status = object(override) ? 'mutation' : 'unresolved';
         if (object(override)) {
           e.affected = Object.keys(override);
@@ -296,8 +302,10 @@ function trace(entry, base, env) {
             Object.values(override).some(
               (v) => v?.next !== undefined || v?.on_error !== undefined || v?.interrupt !== undefined,
             )
-          )
+          ) {
+            e.changesRoute = true;
             reasons.add(name);
+          }
           const changed = contexts.map((x) => scoped(x, override)).filter(Boolean);
           contexts = [...new Set(effect.conditional ? [...contexts, ...changed] : changed)];
         }
@@ -460,11 +468,22 @@ function trace(entry, base, env) {
       const key = e.op === 'postTask' ? 'task' : e.op;
       modes[key] = (modes[key] ?? 0) + 1;
     }
+  const decisions = new Map(pipelineEvidence.map((e) => [e.from, e]));
+  const firstDecision = entryDecision(
+    entry.entry,
+    decisions,
+    flow,
+    productive,
+    work,
+    relations.values(),
+    (id) => info(initial, id),
+  );
   const additionalNames = [...reached].filter((x) => !baseline.has(x));
   return {
     name: entry.name,
     entry: entry.entry,
     classification,
+    firstDecision,
     callback: callbacks.size ? 'confirmed' : partial ? 'unresolved' : 'none',
     callbackModes: modes,
     callbackTargets: [...callbacks],
@@ -506,18 +525,43 @@ export function analyzeAgentBridge({ nodes, entries, registrations, definitions 
   };
   const tasks = entries.map((e, i) => trace(e, baseGraph?.tasks?.[i], env));
   const kinds = { pipeline: 0, joint: 0, agent: 0, single: 0, unknown: 0 };
+  const firstDecisions = { ...kinds };
   const callbacks = { confirmed: 0, none: 0, unresolved: 0 };
   const total = tasks.length;
   for (const t of tasks) {
     kinds[t.classification]++;
+    firstDecisions[t.firstDecision.owner]++;
     callbacks[t.callback]++;
   }
+  const operationMix = { builtinOnly: 0, mixed: 0, externalOnly: 0, unknown: 0 };
+  for (const t of tasks) {
+    const external = t.custom + t.direct;
+    t.operationMix = t.builtin
+      ? external
+        ? 'mixed'
+        : t.partial
+          ? 'unknown'
+          : 'builtinOnly'
+      : external
+        ? 'externalOnly'
+        : 'unknown';
+    operationMix[t.operationMix]++;
+  }
+  const routeSites = new Map();
+  for (const t of tasks)
+    for (const rel of t.relationships)
+      for (const e of rel.effects) {
+        if (['override', 'next', 'anchor'].includes(e.op))
+          record(routeSites, JSON.stringify([e.file, e.line, e.op]), e.status === 'mutation');
+      }
   const scores = tasks.filter((t) => t.builtinShare !== null);
   const callbackModes = { task: 0, recognition: 0, action: 0 };
   for (const t of tasks)
     for (const mode of Object.keys(callbackModes)) if (t.callbackModes[mode]) callbackModes[mode]++;
   return {
     kinds,
+    firstDecisions,
+    operationMix,
     callbacks,
     callbackModes,
     total,
@@ -533,6 +577,7 @@ export function analyzeAgentBridge({ nodes, entries, registrations, definitions 
       tasks: measure(total - kinds.unknown, total),
       registrations: countResolved(registrationCoverage),
       dynamicSites: countResolved(dynamicSites),
+      mutationSites: countResolved(routeSites),
     },
     relationshipCount: tasks.reduce((sum, t) => sum + t.relationships.length, 0),
     registrations: registrations.length,

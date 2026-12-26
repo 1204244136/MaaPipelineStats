@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, parse, resolve, sep } from 'node:path';
+import { htmlReport } from './html-report.js';
 import { badge, chart, markdownReport } from './render.js';
 
 export function writeReports(dir, report) {
@@ -13,6 +14,7 @@ export function writeReports(dir, report) {
   const items = {
     'report.json': JSON.stringify(report, null, 2) + '\n',
     'report.md': markdownReport(report),
+    'report.html': htmlReport(report),
     'summary.svg': chart(report),
     'badge.svg': badge(report),
   };

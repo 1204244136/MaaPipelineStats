@@ -2606,7 +2606,7 @@ function unmarshalNode(tree, address = TRANSFER_BUFFER) {
   if (id === 0) return null;
   const index = C.getValue(address, "i32");
   address += SIZE_OF_INT;
-  const row2 = C.getValue(address, "i32");
+  const row3 = C.getValue(address, "i32");
   address += SIZE_OF_INT;
   const column = C.getValue(address, "i32");
   address += SIZE_OF_INT;
@@ -2615,7 +2615,7 @@ function unmarshalNode(tree, address = TRANSFER_BUFFER) {
     id,
     tree,
     startIndex: index,
-    startPosition: { row: row2, column },
+    startPosition: { row: row3, column },
     other
   });
   return result;
@@ -3589,7 +3589,7 @@ var Module2 = /* @__PURE__ */ (() => {
     var moduleOverrides = Object.assign({}, Module);
     var arguments_ = [];
     var thisProgram = "./this.program";
-    var quit_ = /* @__PURE__ */ __name((status, toThrow) => {
+    var quit_ = /* @__PURE__ */ __name((status2, toThrow) => {
       throw toThrow;
     }, "quit_");
     var scriptDirectory = "";
@@ -3621,8 +3621,8 @@ var Module2 = /* @__PURE__ */ (() => {
         thisProgram = process.argv[1].replace(/\\/g, "/");
       }
       arguments_ = process.argv.slice(2);
-      quit_ = /* @__PURE__ */ __name((status, toThrow) => {
-        process.exitCode = status;
+      quit_ = /* @__PURE__ */ __name((status2, toThrow) => {
+        process.exitCode = status2;
         throw toThrow;
       }, "quit_");
     } else if (ENVIRONMENT_IS_WEB || ENVIRONMENT_IS_WORKER) {
@@ -3908,9 +3908,9 @@ var Module2 = /* @__PURE__ */ (() => {
         __name(this, "ExitStatus");
       }
       name = "ExitStatus";
-      constructor(status) {
-        this.message = `Program terminated with exit(${status})`;
-        this.status = status;
+      constructor(status2) {
+        this.message = `Program terminated with exit(${status2})`;
+        this.status = status2;
       }
     }
     var GOT = {};
@@ -4838,10 +4838,10 @@ var Module2 = /* @__PURE__ */ (() => {
       }
     }
     __name(_tree_sitter_log_callback, "_tree_sitter_log_callback");
-    function _tree_sitter_parse_callback(inputBufferAddress, index, row2, column, lengthAddress) {
+    function _tree_sitter_parse_callback(inputBufferAddress, index, row3, column, lengthAddress) {
       const INPUT_BUFFER_SIZE = 10 * 1024;
       const string = Module.currentParseCallback(index, {
-        row: row2,
+        row: row3,
         column
       });
       if (typeof string === "string") {
@@ -4882,9 +4882,9 @@ var Module2 = /* @__PURE__ */ (() => {
       quit_(code, new ExitStatus(code));
     }, "_proc_exit");
     _proc_exit.sig = "vi";
-    var exitJS = /* @__PURE__ */ __name((status, implicit) => {
-      EXITSTATUS = status;
-      _proc_exit(status);
+    var exitJS = /* @__PURE__ */ __name((status2, implicit) => {
+      EXITSTATUS = status2;
+      _proc_exit(status2);
     }, "exitJS");
     var handleException = /* @__PURE__ */ __name((e) => {
       if (e instanceof ExitStatus || e == "unwind") {
@@ -5579,11 +5579,12 @@ var unquote = (raw) => {
 };
 function fields2(type) {
   const tags = /* @__PURE__ */ new Map();
-  for (const item of type?.descendantsOfType("field_declaration") ?? []) {
+  for (const item of children(type?.namedChildren.find((n) => n.type === "field_declaration_list"))) {
     const name2 = field(item, "name")?.text;
     if (!name2) continue;
     const tag = field(item, "tag")?.text.match(/json:"([^,"]*)/)?.[1];
-    tags.set(name2, tag || name2);
+    const t = field(item, "type");
+    tags.set(name2, { key: tag || name2, type: t?.type === "struct_type" ? fields2(t) : typeName(t) });
   }
   return tags;
 }
@@ -5625,13 +5626,20 @@ function syntax(file, root) {
       case "literal_element":
       case "unary_expression":
         e = expr2(field(n, "operand") ?? n.firstNamedChild);
+        if (n.type === "unary_expression" && field(n, "operator")?.text === "-")
+          e = { k: "negate", value: e };
         break;
       case "index_expression":
         e = { k: "at", base: expr2(field(n, "operand")), index: expr2(field(n, "index")) };
         break;
       case "binary_expression":
-        if (field(n, "operator")?.text === "+")
-          e = { k: "add", a: expr2(field(n, "left")), b: expr2(field(n, "right")) };
+        if (["+", "-"].includes(field(n, "operator")?.text))
+          e = {
+            k: "add",
+            minus: field(n, "operator")?.text === "-",
+            a: expr2(field(n, "left")),
+            b: expr2(field(n, "right"))
+          };
         break;
       case "composite_literal":
         e = { ...expr2(field(n, "body")), type: typeName(field(n, "type")) };
@@ -5643,6 +5651,9 @@ function syntax(file, root) {
             (v) => v.type === "keyed_element" ? [expr2(field(v, "key")), expr2(field(v, "value"))] : [null, expr2(v)]
           )
         };
+        break;
+      case "func_literal":
+        e = { k: "closure", args: argumentsOf(field(n, "parameters")), start: n.startIndex, end: n.endIndex };
         break;
       case "call_expression": {
         const fn = field(n, "function")?.text ?? "";
@@ -5662,6 +5673,30 @@ function syntax(file, root) {
       case "identifier":
       case "field_identifier":
         e = { k: "var", name: n.text, at: n.startIndex };
+        for (let parent = n.parent; parent && parent.type !== "function_declaration" && parent.type !== "method_declaration"; parent = parent.parent) {
+          const check = (guard, positive) => {
+            if (guard?.type !== "if_statement") return;
+            const cond = field(guard, "condition");
+            if (cond?.type !== "binary_expression" || field(cond, "left")?.text !== e.name) return;
+            const rhs = field(cond, "right"), op = field(cond, "operator")?.text;
+            if (!["==", "!="].includes(op) || !["int_literal", "interpreted_string_literal"].includes(rhs?.type))
+              return;
+            (e.guards ??= []).push({
+              at: guard.startIndex,
+              eq: op === "==" === positive,
+              value: unquote(rhs.text)
+            });
+          };
+          if (parent.type === "if_statement" && field(parent, "consequence")?.startIndex <= n.startIndex)
+            check(parent, n.startIndex < field(parent, "consequence").endIndex);
+          if (parent.type === "statement_list" || parent.type === "block") {
+            for (const prev of children(parent)) {
+              if (prev.startIndex >= n.startIndex) break;
+              if (prev.type === "if_statement" && !field(prev, "alternative") && /^\{\s*return\b[^{}]*\s*\}$/.test(field(prev, "consequence")?.text))
+                check(prev, false);
+            }
+          }
+        }
         break;
     }
     cache.set(n.id, e ?? null);
@@ -5755,8 +5790,8 @@ function syntax(file, root) {
           continue;
         }
         if (n.type === "return_statement") {
-          const val2 = expr2(n.firstNamedChild?.firstNamedChild);
-          if (val2) fn.returns.push(val2);
+          const expressions = children(n.firstNamedChild).map(expr2);
+          if (expressions.length) fn.returns.push(expressions);
           continue;
         }
         if (n.type === "range_clause") {
@@ -5783,10 +5818,17 @@ function syntax(file, root) {
         names.forEach((id, i2) => {
           const rhs = vals[i2];
           if (type) fn.types.set(id.text, type.type === "struct_type" ? fields2(type) : typeName(type));
+          if (!rhs && type?.type === "array_type")
+            add(id.text, { k: "array", length: expr2(field(type, "length")) }, n.endIndex);
           if (rhs?.type === "func_literal") {
             const reg = rhs.descendantsOfType("call_expression").find((x) => /RegisterCustom(Action|Recognition)$/.test(field(x, "function")?.text ?? ""));
             if (reg) fn.wrappers.set(id.text, tail(field(reg, "function").text));
-          } else if (rhs) add(id.text, expr2(rhs), n.endIndex);
+          } else if (rhs) {
+            const value = expr2(rhs);
+            if (value?.type && !type) fn.types.set(id.text, value.type);
+            add(id.text, value, n.endIndex);
+          } else if (i2 > 0 && vals.length === 1 && vals[0].type === "call_expression")
+            add(id.text, { k: "result", call: expr2(vals[0]), index: i2 }, n.endIndex);
         });
       }
     }
@@ -5897,9 +5939,26 @@ function run2(root, params2, ctx) {
         return known(e.value);
       case "var": {
         const def = fn.locals.get(e.name)?.findLast((d) => d.at <= e.at);
-        if (def) return ev(def.value);
-        if (scope.has(e.name)) return scope.get(e.name);
-        return ev(fn.unit.g.globals.get(e.name));
+        const value = def ? ev(def.value) : scope.get(e.name) ?? ev(fn.unit.g.globals.get(e.name));
+        if (!e.guards) return value;
+        return {
+          ...value,
+          values: value.values.filter(
+            (x) => e.guards.every((g) => g.at < (def?.at ?? 0) || x === g.value === g.eq)
+          )
+        };
+      }
+      case "negate": {
+        const a = ev(e.value);
+        return values(
+          a.values.filter(Number.isSafeInteger).map((x) => -x),
+          a.origin
+        );
+      }
+      case "array": {
+        const n = ev(e.length).values[0];
+        if (!Number.isSafeInteger(n) || n < 0 || n > cap) return unknown;
+        return known(Array(n).fill(void 0));
       }
       case "decode": {
         const input2 = e.custom ? known(params2, "param") : ev(e.source);
@@ -5912,17 +5971,24 @@ function run2(root, params2, ctx) {
           return known(ctx.node, "param");
         const lib = fn.unit.packages.get(e.base?.name);
         if (lib && lib.globals.has(e.name)) return ev(lib.globals.get(e.name));
-        const base = ev(e.base), key = base.tags?.get(e.name) ?? e.name;
+        const base = ev(e.base), spec = base.tags?.get(e.name), key = spec?.key ?? e.name;
+        if (key === "-") return unknown;
         const found = [];
         for (const v of base.values)
           if (v != null && typeof v === "object") {
             const actual = Object.hasOwn(v, key) ? key : Object.keys(v).find((k) => k.toLowerCase() === key.toLowerCase());
             if (actual !== void 0) found.push(v[actual]);
           }
-        return values(found, base.origin);
+        const tags = spec?.type instanceof Map ? spec.type : fn.unit.g.tags.get(spec?.type);
+        return values(found, base.origin, tags);
       }
       case "at": {
         const base = ev(e.base), i2 = ev(e.index);
+        if ((!i2.values.length || i2.values.every((k) => k === "")) && base.values.length === 1 && base.values[0] && typeof base.values[0] === "object") {
+          const options = Object.values(base.values[0]);
+          if (options.length && options.length <= cap && options.every((x) => typeof x === "string" && x))
+            return { ...unknown, candidates: options };
+        }
         return values(
           base.values.flatMap(
             (v) => v == null ? [] : i2.values.filter((k) => Object.hasOwn(v, k)).map((k) => v[k])
@@ -5932,22 +5998,33 @@ function run2(root, params2, ctx) {
       }
       case "add": {
         const a = ev(e.a), b = ev(e.b);
+        if (!e.minus && b.candidates && a.values.length === 1 && typeof a.values[0] === "string")
+          return { ...unknown, candidates: b.candidates.map((v) => a.values[0] + v) };
         if (a.values.length * b.values.length > cap) {
           incomplete = true;
           return unknown;
         }
         return values(
           a.values.flatMap(
-            (x) => b.values.filter((y) => typeof x === "string" && typeof y === "string" && x.length + y.length < 2048).map((y) => x + y)
+            (x) => b.values.filter(
+              (y) => !e.minus && typeof x === "string" && typeof y === "string" && x.length + y.length < 2048 || Number.isSafeInteger(x) && Number.isSafeInteger(y)
+            ).map((y) => e.minus ? x - y : x + y)
           ),
           sourceOf(a, b)
         );
       }
       case "range": {
+        if (!e.key && e.source?.k === "collection" && e.source.items.every(([key]) => !key)) {
+          const fields3 = e.source.items.slice(0, cap).map(([, item]) => ev(item));
+          const all = fields3.flatMap((x) => x.values);
+          if (e.source.items.length > cap || all.length > cap) incomplete = true;
+          return values(all, fields3.some((x) => x.origin === "param") ? "param" : "code");
+        }
         const items = ev(e.source), out2 = [];
         for (const x of items.values) {
           if (!x || typeof x !== "object") continue;
-          out2.push(...(e.key ? Object.keys(x) : Object.values(x)).slice(0, cap + 1));
+          const selected = e.key ? Array.isArray(x) ? [...x.keys()] : Object.keys(x) : Object.values(x);
+          out2.push(...selected.slice(0, cap + 1));
           if (out2.length > cap) {
             incomplete = true;
             break;
@@ -5963,43 +6040,84 @@ function run2(root, params2, ctx) {
           origin = sourceOf(a, { origin });
           if (key) {
             const k = ev(key).values[0] ?? key.name;
-            if (typeof k === "string") obj[k] = a.values[0];
-          } else if (Array.isArray(obj)) obj.push(a.values[0]);
+            if (typeof k === "string" || Number.isSafeInteger(k)) {
+              const options = [...new Set(a.values)];
+              obj[k] = k === "Name" && options.length > 1 ? void 0 : a.values[0];
+            }
+          } else if (Array.isArray(obj)) {
+            obj.push(a.values[0]);
+          }
         }
         if (e.items.length > cap) incomplete = true;
         return known(obj, origin);
       }
       case "call": {
-        if (["string", "TrimSpace", "[]byte", "Clone", "append", "Sprintf", "Join"].includes(e.name)) {
+        if (e.name === "Itoa" && !e.callee && e.args.length === 1) {
+          const a = ev(e.args[0]);
+          return values(a.values.filter(Number.isSafeInteger).map(String), a.origin);
+        }
+        if (e.name === "Sprintf" && !e.callee) {
+          const format2 = ev(e.args[0]);
+          const fmt = format2.values[0];
+          if (format2.values.length !== 1 || typeof fmt !== "string" || fmt.length > 2048) return unknown;
+          const chunks = fmt.split(/(%[%sd])/);
+          if (chunks.some((chunk, i2) => !(i2 % 2) && chunk.includes("%"))) return unknown;
+          let text = [chunks[0]], origin = format2.origin, index = 1;
+          for (let i2 = 1; i2 < chunks.length; i2 += 2) {
+            const spec = chunks[i2];
+            const arg = spec === "%%" ? known("%") : ev(e.args[index++]);
+            if (!arg.values.length || arg.values.some((x) => spec === "%d" ? !Number.isSafeInteger(x) : typeof x !== "string"))
+              return unknown;
+            if (text.length * arg.values.length > cap) {
+              incomplete = true;
+              return unknown;
+            }
+            origin = sourceOf(arg, { origin });
+            text = text.flatMap((x) => arg.values.map((y) => x + y + chunks[i2 + 1]));
+            if (text.some((x) => x.length > 2048)) return unknown;
+          }
+          return index === e.args.length ? values(text, origin) : unknown;
+        }
+        if (["string", "TrimSpace", "[]byte", "Clone", "append", "Join"].includes(e.name)) {
           const a = ev(e.args[0]);
           if (e.name === "append") {
             const b = ev(e.args[1]);
             return known([...a.values.flat(1), ...b.values.flat(1)].slice(0, cap), sourceOf(a, b));
           }
-          if (e.name === "Sprintf") {
-            const b = ev(e.args[1]), fmt = a.values[0];
-            if (typeof fmt !== "string" || !/^([^%]*%s[^%]*)$/.test(fmt)) return unknown;
-            return values(
-              b.values.filter((x) => typeof x === "string").map((x) => fmt.replace("%s", () => x)),
-              sourceOf(a, b)
-            );
-          }
           if (e.name === "Join") return unknown;
+          if (e.name === "TrimSpace" && a.origin === "param" && a.values.some((v) => typeof v === "object"))
+            return a;
+          if (e.name === "TrimSpace")
+            return values(
+              a.values.filter((x) => typeof x === "string").map((x) => x.trim()),
+              a.origin
+            );
           return a;
         }
-        if (e.callee) {
-          const child = e.callee, bound = bind(child, e.args.map(ev));
-          let out2 = unknown;
-          for (const ret of child.returns) {
-            if (ret.k === "var" && ret.name === "nil") continue;
-            const v = evalExpr(ret, child, bound, depth + 1);
-            if (v.values.length) out2 = v;
-          }
-          return out2;
-        }
+        return returned(e, 0);
       }
+      case "result":
+        return returned(e.call, e.index);
     }
     return unknown;
+    function returned(call, index) {
+      const child = call.callee;
+      if (!child) return unknown;
+      const bound = bind(child, call.args.map(ev));
+      const results = [];
+      for (const row3 of child.returns) {
+        const ret = row3[index];
+        if (!ret || ret.k === "var" && ret.name === "nil") continue;
+        const value = evalExpr(ret, child, bound, depth + 1);
+        if (value.candidates) return value;
+        if (value.values.length) results.push(value);
+      }
+      if (!results.length || results.some((r) => r.values.some((v) => typeof v === "object")))
+        return results.at(-1) ?? unknown;
+      const found = [...new Set(results.flatMap((r) => r.values))];
+      if (found.length > cap) incomplete = true;
+      return values(found, results.some((r) => r.origin === "param") ? "param" : "code");
+    }
   }
   function bind(fn, args3) {
     return new Map(
@@ -6021,8 +6139,35 @@ function run2(root, params2, ctx) {
         break;
       }
       if (["ClearHitCount", "GetHitCount"].includes(c.name)) utility = true;
+      if (c.callee && c.args.some((x) => x?.k === "closure")) {
+        const child = c.callee;
+        const bindings = bind(
+          child,
+          c.args.map((x) => evalExpr(x, fn, scope))
+        );
+        for (const [index, closure] of c.args.entries()) {
+          if (closure?.k !== "closure") continue;
+          const calls3 = child.calls.filter((call) => call.fn === child.args[index]?.name);
+          for (const [j, param] of closure.args.entries()) {
+            const supplied = calls3.map((call) => evalExpr(call.args[j], child, bindings));
+            if (!supplied.length || supplied.some((x) => !x.values.length)) continue;
+            const candidates2 = [...new Set(supplied.flatMap((x) => x.values))];
+            if (candidates2.length > cap) {
+              incomplete = true;
+              continue;
+            }
+            const value = values(candidates2, supplied.some((x) => x.origin === "param") ? "param" : "code");
+            for (const inner of fn.calls)
+              if (inner.at > closure.start && inner.at < closure.end) {
+                if (!scope.has(inner)) scope.set(inner, /* @__PURE__ */ new Map());
+                scope.get(inner).set(param.name, value);
+              }
+          }
+        }
+      }
       if (!c.op && !c.callee?.active) continue;
-      const ev = (x) => evalExpr(x, fn, scope);
+      const local = scope.has(c) ? new Map([...scope, ...scope.get(c)]) : scope;
+      const ev = (x) => evalExpr(x, fn, local);
       const conditional = branch || c.conditional || c.guarded, repeat = loop || c.dataLoop;
       if (c.callee) {
         invoke(c.callee, bind(c.callee, c.args.map(ev)), conditional, repeat);
@@ -6061,9 +6206,16 @@ function run2(root, params2, ctx) {
       if (!targets.length) targets.push(null);
       for (const target of targets) {
         const item = { ...base, target };
+        if (!target && first.candidates) item.possibleTargets = first.candidates;
         if (c.op === "next" || c.op === "anchor") {
           const second = ev(c.args[1]);
           item.next = c.op === "anchor" ? second.values : second.values[0];
+          if (c.op === "next" && Array.isArray(item.next)) {
+            item.next = item.next.map(
+              (x) => x && typeof x === "object" && Object.hasOwn(x, "Name") ? typeof x.Name !== "string" || !x.Name ? null : x.Anchor ? { name: x.Name, anchor: true } : x.Name : x
+            );
+            if (item.next.some((x) => !x)) item.next = void 0;
+          }
           control = true;
         } else {
           const override = ev(c.args[c.op === "recognition" ? 2 : c.op === "action" ? 3 : 1]).values[0];
@@ -6098,9 +6250,9 @@ function run2(root, params2, ctx) {
     stack.delete(fn);
   }
   if (root) invoke(root, /* @__PURE__ */ new Map());
-  const operations2 = effects.filter((e) => !["notify", "override"].includes(e.op));
-  control ||= new Set(operations2.map((e) => e.file + ":" + e.line)).size > 1;
-  const transparent = !!(!incomplete && !control && !useful && (operations2.length > 0 || root?.simple || utility));
+  const operations3 = effects.filter((e) => !["notify", "override"].includes(e.op));
+  control ||= new Set(operations3.map((e) => e.file + ":" + e.line)).size > 1;
+  const transparent = !!(!incomplete && !control && !useful && (operations3.length > 0 || root?.simple || utility));
   return { effects, control, transparent, incomplete };
 }
 function eligible(unit, host) {
@@ -6905,7 +7057,7 @@ function createScriptIndex() {
           ...reg,
           resolve(params2 = {}, ctx = {}) {
             const effects = [], stack = /* @__PURE__ */ new Set();
-            let incomplete = false, control = false, operations2 = 0, utility = false;
+            let incomplete = false, control = false, operations3 = 0, utility = false;
             const mkArg = {
               context,
               task: ctx.node,
@@ -6915,7 +7067,7 @@ function createScriptIndex() {
               custom_recognition_param: params2
             };
             function invoke(fn, args3, flags2) {
-              if (stack.has(fn) || stack.size >= 14 || operations2 > 15e3) {
+              if (stack.has(fn) || stack.size >= 14 || operations3 > 15e3) {
                 incomplete = true;
                 return unknown2;
               }
@@ -6926,7 +7078,7 @@ function createScriptIndex() {
               if (!py) env.set("this", val(mkArg, "param"));
               let returned = unknown2;
               function evaluate(e, scope, flow) {
-                if (!e || ++operations2 > 15e3) {
+                if (!e || ++operations3 > 15e3) {
                   incomplete = true;
                   return unknown2;
                 }
@@ -7028,7 +7180,7 @@ function createScriptIndex() {
               }
               function run3(body2, scope, flow) {
                 for (const step of body2) {
-                  if (operations2 > 15e3) {
+                  if (operations3 > 15e3) {
                     incomplete = true;
                     break;
                   }
@@ -7084,6 +7236,104 @@ function createScriptIndex() {
     });
   }
   return { visit: visit2, finish };
+}
+
+// src/entry.js
+var labels = {
+  pipeline: "Pipeline 选下一步",
+  agent: "Agent 选下一步",
+  joint: "双方都选",
+  single: "只见单步",
+  unknown: "暂无法判断"
+};
+var definitions = {
+  pipeline: "入口有有效跳转或参数指定的步骤，当前决策点未见代码调度。后续仍可能使用 Agent。",
+  agent: "入口代码调度子任务、控制多个操作或改写路线。后续仍可能使用 Pipeline。",
+  joint: "在同一个入口决策点，同时找到资源选路和代码调度。",
+  single: "只看到一次操作边界，未见后续选路。外部实现本身可能很复杂。",
+  unknown: "入口缺少有效操作，或缺失的实现、目标等使第一处决定无法判断。"
+};
+function entryDecision(entry, edges, links, productive, work, relations, lookup) {
+  const byNode = /* @__PURE__ */ new Map();
+  for (const r of relations) {
+    if (!byNode.has(r.pipelineNode)) byNode.set(r.pipelineNode, []);
+    byNode.get(r.pipelineNode).push(r);
+  }
+  const visited = /* @__PURE__ */ new Set();
+  let node = entry;
+  while (node && !visited.has(node)) {
+    visited.add(node);
+    const here = byNode.get(node) ?? [];
+    const decision = edges.get(node);
+    const via = here.find((r) => r.transparent && r.sequence?.length > 1);
+    const choice = here.find((r) => r.candidateChoice);
+    const next = decision?.to ?? via?.sequence ?? choice?.candidateChoice ?? [];
+    const controls = here.filter(
+      (r) => r.control || r.effects.some(
+        (e) => e.changesRoute || !r.transparent && ["task", "postTask"].includes(e.op) && e.origin === "code" && ["resolved", "routed"].includes(e.status)
+      )
+    );
+    const component = controls.map((r) => r.name).join("、");
+    const result = (owner, explanation) => ({
+      owner,
+      node,
+      next,
+      components: controls.map((r) => r.name),
+      explanation
+    });
+    if (here.some((r) => !r.bound) || !lookup(node)?.enabled)
+      return result("unknown", "入口节点不可用或组件实现尚未定位。");
+    const d = lookup(node);
+    if (d.actionUnknown || d.reco.unknown || !next.length && !controls.length && d.groups.flat().some((e) => e.anchor || !lookup(e.name)))
+      return result("unknown", "入口存在无法识别的操作或缺失的目标。");
+    if (next.length && controls.length)
+      return result("joint", node + " 配置了后续步骤，" + component + " 也在此处控制执行。");
+    if (controls.length) return result("agent", component + " 在 " + node + " 中调度操作或改写路线。");
+    if (here.some((r) => r.incomplete || r.effects.some((e) => e.status === "unresolved")))
+      return result("unknown", node + " 的代码调用尚未解析完整。");
+    if (next.length)
+      return result(
+        "pipeline",
+        node + (via && !decision ? " 按参数转发至 " : " 按配置转向 ") + next.slice(0, 2).join("、") + (next.length > 2 ? " 等。" : "。")
+      );
+    const forwarded = here.flatMap(
+      (r) => r.transparent ? r.effects.filter(
+        (e) => e.status === "resolved" && ["task", "postTask"].includes(e.op) && e.origin === "param"
+      ).map((e) => e.target) : []
+    );
+    if (forwarded.length === 1) {
+      node = forwarded[0];
+      continue;
+    }
+    if (work.has(node)) return result("single", node + " 只见一次识别或动作，未见多步选路。");
+    const successors = [...links.get(node) ?? []].filter((x) => productive.has(x));
+    if (successors.length !== 1) break;
+    node = successors[0];
+  }
+  return {
+    owner: "unknown",
+    node: node ?? entry,
+    next: [],
+    components: [],
+    explanation: "入口没有可确认的有效步骤。"
+  };
+}
+function callbackText(t) {
+  if (t.callback === "confirmed") {
+    const modes = [
+      ["task", "子任务"],
+      ["recognition", "识别"],
+      ["action", "动作"]
+    ].filter(([k]) => t.callbackModes[k]).map(([, s]) => s);
+    const route = t.relationships.flatMap((r) => r.effects).find((e) => e.status === "routed");
+    return modes.join("、") + " · " + t.callbackTargets.length + " 个目标" + (route ? "（临时入口可达 " + route.accepted.length + "/" + route.candidates.length + "）" : "");
+  }
+  if (t.callback === "unresolved") return "未能确认";
+  const effects = t.relationships.flatMap((r) => r.effects);
+  if (effects.some((e) => e.status === "direct")) return "直接操作，未见回调";
+  if (effects.length && effects.every((e) => e.status === "notification")) return "只见通知";
+  if (effects.some((e) => e.status === "mutation")) return "改配置，未见回调";
+  return t.relationships.length ? "未见业务回调" : "未见 Custom 回调";
 }
 
 // src/agent-bridge.js
@@ -7165,7 +7415,7 @@ var graphKeys = /* @__PURE__ */ new Set([
   "attach"
 ]);
 function trace2(entry, base, env) {
-  const { nodes, definitions, registrations, registrationCoverage, dynamicSites, cache, names } = env;
+  const { nodes, definitions: definitions2, registrations, registrationCoverage, dynamicSites, cache, names } = env;
   const defaults = entry.override ?? entry.pipeline_override ?? {};
   const resolved = /* @__PURE__ */ new Map();
   const raw = (id) => {
@@ -7278,7 +7528,7 @@ function trace2(entry, base, env) {
         pipelineNode: id,
         kind,
         name: name2 ?? null,
-        sources: [...definitions.get(id) ?? [], ...entry.overrideSources?.[id] ?? []],
+        sources: [...definitions2.get(id) ?? [], ...entry.overrideSources?.[id] ?? []],
         registration: reg ? { file: reg.file, line: reg.line } : null,
         bound,
         effects: [],
@@ -7334,6 +7584,7 @@ function trace2(entry, base, env) {
         conditional: !!effect.conditional,
         dynamic: !!effect.dynamic
       };
+      if (effect.possibleTargets) e.possibleTargets = effect.possibleTargets.filter((x) => raw(x));
       if (op === "notify" && target && raw(target) && (info2(s, target)?.actionBuiltin || info2(s, target)?.actionCustom) && override?.[target]?.action === void 0)
         op = e.op = "action";
       if (op === "notify") e.status = "notification";
@@ -7344,18 +7595,24 @@ function trace2(entry, base, env) {
         e.status = valid(target) && valid(next?.[0]) ? "mutation" : "unresolved";
         if (e.status === "mutation") {
           e.next = next;
+          e.changesRoute = true;
           assign(target, next[0]);
           reasons.add(name2);
         }
       } else if (op === "override" || op === "next") {
-        if (op === "next" && valid(target) && Array.isArray(next)) override = { [target]: { next } };
+        if (op === "next" && valid(target) && Array.isArray(next)) {
+          e.next = next;
+          override = { [target]: { next } };
+        }
         e.status = object3(override) ? "mutation" : "unresolved";
         if (object3(override)) {
           e.affected = Object.keys(override);
           if (Object.values(override).some(
             (v) => v?.next !== void 0 || v?.on_error !== void 0 || v?.interrupt !== void 0
-          ))
+          )) {
+            e.changesRoute = true;
             reasons.add(name2);
+          }
           const changed = contexts.map((x) => scoped(x, override)).filter(Boolean);
           contexts = [...new Set(effect.conditional ? [...contexts, ...changed] : changed)];
         }
@@ -7399,7 +7656,7 @@ function trace2(entry, base, env) {
       } else e.status = "unresolved";
       if (e.status === "resolved" || e.status === "routed") {
         const targetId = e.status === "routed" ? e.accepted?.[0] : e.target;
-        e.targetFile = definitions.get(targetId)?.at(-1) ?? entry.overrideSources?.[targetId]?.at(-1) ?? null;
+        e.targetFile = definitions2.get(targetId)?.at(-1) ?? entry.overrideSources?.[targetId]?.at(-1) ?? null;
       }
       if (e.status === "unresolved")
         addIssue((target ? "未解析 " + target : "动态调用未解析") + " · " + pos + " " + op);
@@ -7485,11 +7742,22 @@ function trace2(entry, base, env) {
       const key = e.op === "postTask" ? "task" : e.op;
       modes[key] = (modes[key] ?? 0) + 1;
     }
+  const decisions = new Map(pipelineEvidence.map((e) => [e.from, e]));
+  const firstDecision = entryDecision(
+    entry.entry,
+    decisions,
+    flow,
+    productive,
+    work,
+    relations.values(),
+    (id) => info2(initial, id)
+  );
   const additionalNames = [...reached].filter((x) => !baseline.has(x));
   return {
     name: entry.name,
     entry: entry.entry,
     classification,
+    firstDecision,
     callback: callbacks.size ? "confirmed" : partial ? "unresolved" : "none",
     callbackModes: modes,
     callbackTargets: [...callbacks],
@@ -7510,7 +7778,7 @@ function trace2(entry, base, env) {
     profileIssues: issues
   };
 }
-function analyzeAgentBridge({ nodes, entries, registrations, definitions = /* @__PURE__ */ new Map(), baseGraph }) {
+function analyzeAgentBridge({ nodes, entries, registrations, definitions: definitions2 = /* @__PURE__ */ new Map(), baseGraph }) {
   const regMap = /* @__PURE__ */ new Map(), registrationCoverage = /* @__PURE__ */ new Map(), dynamicSites = /* @__PURE__ */ new Map();
   for (const reg of registrations ?? []) {
     if (!reg.name || !reg.kind || typeof reg.resolve !== "function") continue;
@@ -7520,7 +7788,7 @@ function analyzeAgentBridge({ nodes, entries, registrations, definitions = /* @_
   }
   const env = {
     nodes,
-    definitions,
+    definitions: definitions2,
     registrations: regMap,
     registrationCoverage,
     dynamicSites,
@@ -7529,18 +7797,35 @@ function analyzeAgentBridge({ nodes, entries, registrations, definitions = /* @_
   };
   const tasks = entries.map((e, i2) => trace2(e, baseGraph?.tasks?.[i2], env));
   const kinds = { pipeline: 0, joint: 0, agent: 0, single: 0, unknown: 0 };
+  const firstDecisions = { ...kinds };
   const callbacks = { confirmed: 0, none: 0, unresolved: 0 };
   const total = tasks.length;
   for (const t of tasks) {
     kinds[t.classification]++;
+    firstDecisions[t.firstDecision.owner]++;
     callbacks[t.callback]++;
   }
+  const operationMix = { builtinOnly: 0, mixed: 0, externalOnly: 0, unknown: 0 };
+  for (const t of tasks) {
+    const external = t.custom + t.direct;
+    t.operationMix = t.builtin ? external ? "mixed" : t.partial ? "unknown" : "builtinOnly" : external ? "externalOnly" : "unknown";
+    operationMix[t.operationMix]++;
+  }
+  const routeSites = /* @__PURE__ */ new Map();
+  for (const t of tasks)
+    for (const rel of t.relationships)
+      for (const e of rel.effects) {
+        if (["override", "next", "anchor"].includes(e.op))
+          record(routeSites, JSON.stringify([e.file, e.line, e.op]), e.status === "mutation");
+      }
   const scores = tasks.filter((t) => t.builtinShare !== null);
   const callbackModes = { task: 0, recognition: 0, action: 0 };
   for (const t of tasks)
     for (const mode of Object.keys(callbackModes)) if (t.callbackModes[mode]) callbackModes[mode]++;
   return {
     kinds,
+    firstDecisions,
+    operationMix,
     callbacks,
     callbackModes,
     total,
@@ -7555,7 +7840,8 @@ function analyzeAgentBridge({ nodes, entries, registrations, definitions = /* @_
     coverage: {
       tasks: measure(total - kinds.unknown, total),
       registrations: countResolved(registrationCoverage),
-      dynamicSites: countResolved(dynamicSites)
+      dynamicSites: countResolved(dynamicSites),
+      mutationSites: countResolved(routeSites)
     },
     relationshipCount: tasks.reduce((sum, t) => sum + t.relationships.length, 0),
     registrations: registrations.length,
@@ -7660,7 +7946,7 @@ function pipelineDirs(paths, dir) {
 }
 function loadNodes(files, roots, read, names) {
   const nodes = /* @__PURE__ */ Object.create(null);
-  const definitions = /* @__PURE__ */ new Map();
+  const definitions2 = /* @__PURE__ */ new Map();
   let loadedFiles = 0;
   let defaults = {};
   const defaultFiles = [];
@@ -7682,12 +7968,12 @@ function loadNodes(files, roots, read, names) {
         if (seen.has(name2)) throw new Error("Duplicate node in one resource layer: " + name2 + " in " + path);
         seen.add(name2);
         nodes[name2] = Object.hasOwn(nodes, name2) ? applyOverride(nodes[name2], node) : applyDefaults(node, defaults);
-        if (!definitions.has(name2)) definitions.set(name2, []);
-        definitions.get(name2).push(path);
+        if (!definitions2.has(name2)) definitions2.set(name2, []);
+        definitions2.get(name2).push(path);
       }
     }
   }
-  return { nodes, definitions, loadedFiles, defaultFiles };
+  return { nodes, definitions: definitions2, loadedFiles, defaultFiles };
 }
 function prepareProject(project = ".", options = {}) {
   const root = (0, import_node_fs2.realpathSync)(project);
@@ -7721,7 +8007,7 @@ function prepareProject(project = ".", options = {}) {
     if (discovered.length > 1)
       warnings.push("没有资源加载顺序，仅分析首个目录。可按顺序指定 --pipeline-root。");
   }
-  const { nodes, definitions, loadedFiles, defaultFiles } = loadNodes(
+  const { nodes, definitions: definitions2, loadedFiles, defaultFiles } = loadNodes(
     sources.pipelineFiles,
     layers,
     read,
@@ -7743,7 +8029,7 @@ function prepareProject(project = ".", options = {}) {
     task.builtinShare = task.kind === "unknown" ? null : task.builtin / (task.builtin + task.custom);
     const entry = entries[index];
     task.file = entry.path;
-    const locations = (name2) => name2 ? [...definitions.get(name2) || [], ...entry.overrideSources[name2] ?? []] : [];
+    const locations = (name2) => name2 ? [...definitions2.get(name2) || [], ...entry.overrideSources[name2] ?? []] : [];
     task.builtinFiles = locations(task.builtinExample);
     task.customFiles = locations(task.customExample);
   }
@@ -7778,10 +8064,10 @@ function prepareProject(project = ".", options = {}) {
     builtinShare,
     warnings
   };
-  return { report, root, nodes, entries, definitions, controller };
+  return { report, root, nodes, entries, definitions: definitions2, controller };
 }
 async function inspectProjectWithAgents(project = ".", options = {}) {
-  const { report, root, nodes, entries, definitions, controller } = prepareProject(project, options);
+  const { report, root, nodes, entries, definitions: definitions2, controller } = prepareProject(project, options);
   function* agentFiles() {
     for (const path of report.sources.agentFiles) {
       yield { path, source: (0, import_node_fs2.readFileSync)((0, import_node_path3.join)(root, path), "utf8") };
@@ -7802,7 +8088,7 @@ async function inspectProjectWithAgents(project = ".", options = {}) {
     nodes,
     entries,
     registrations,
-    definitions,
+    definitions: definitions2,
     baseGraph: report.graph
   });
   report.agentBridge.parse = parseDiagnostics;
@@ -7839,7 +8125,6 @@ var classes = {
   single: ["单步", "#8462a1"],
   unknown: ["待确认", "#8a9bac"]
 };
-var callbackLabels = { confirmed: "已定位", none: "未见", unresolved: "待确认" };
 var operationLabels = {
   task: "子任务",
   postTask: "投递任务",
@@ -7855,35 +8140,38 @@ var operationLabels = {
 };
 var fractions = (x) => x.total ? x.resolved + "/" + x.total : "—";
 var overview = (b) => b ? [
-  "Pipeline 独立编排 " + percent(b.independentShare) + "  ·  参与编排 " + percent(b.participationShare) + "  ·  分母 " + b.total + " 个任务",
-  Object.entries(classes).map(([key, [label]]) => label + " " + b.kinds[key]).join("  ·  "),
-  "Agent 回调  已定位 " + b.callbacks.confirmed + "  ·  未见 " + b.callbacks.none + "  ·  待确认 " + b.callbacks.unresolved,
-  "展开后内置能力占比 " + percent(b.builtinShare) + "  ·  有证据 " + b.assessed + "/" + b.total + "  ·  部分信息缺失 " + b.partial,
-  "编排可判定 " + fractions(b.coverage.tasks) + "  ·  注册匹配 " + fractions(b.coverage.registrations) + "  ·  动态调用点解析 " + fractions(b.coverage.dynamicSites)
+  "任务开始后谁选下一步？共 " + b.total + " 个任务",
+  Object.entries(labels).map(([k, label]) => label + " " + b.firstDecisions[k]).join("  ·  "),
+  "Agent 调回 Pipeline 的任务 " + b.callbacks.confirmed + "/" + b.total + "  ·  未见 " + b.callbacks.none + "  ·  未能确认 " + b.callbacks.unresolved,
+  "只见内置操作 " + b.operationMix.builtinOnly + "  ·  内置和外部都有 " + b.operationMix.mixed + "  ·  只见外部操作 " + b.operationMix.externalOnly + "  ·  证据不足 " + b.operationMix.unknown,
+  "识别和动作中使用内置能力的比例 " + percent(b.builtinShare) + "（按 " + b.assessed + " 个任务等权平均）",
+  "注册匹配 " + fractions(b.coverage.registrations) + "  ·  动态调用点解析 " + fractions(b.coverage.dynamicSites) + "  ·  改图参数解析 " + fractions(b.coverage.mutationSites) + "  ·  信息不全 " + b.partial + " 个任务"
 ] : [];
 function bridgeReport(b) {
   if (!b) return [];
   const lines3 = [
-    "**Pipeline 独立编排 " + percent(b.independentShare) + "　｜　参与编排 " + percent(b.participationShare) + "**",
+    "### 任务开始后，谁选下一步？",
     "",
-    "分母为选定的全部 " + b.total + " 个任务。参与编排包含独立和共同编排。单步和待确认仍留在分母内。",
-    "",
-    "| " + Object.values(classes).map((x) => x[0]).join(" | ") + " |",
+    "| " + Object.values(labels).join(" | ") + " |",
     "| ---: | ---: | ---: | ---: | ---: |",
-    "| " + Object.keys(classes).map((k) => b.kinds[k]).join(" | ") + " |",
+    "| " + Object.keys(labels).map((k) => b.firstDecisions[k]).join(" | ") + " |",
     "",
-    ...overview(b).slice(2).flatMap((x) => [x, ""]),
-    "按任务去重，调用子任务 " + b.callbackModes.task + " 个，单独识别 " + b.callbackModes.recognition + " 个，单独动作 " + b.callbackModes.action + " 个。同一任务可有多种调用。未见表示在已分析范围内未发现业务回调。",
+    "共 " + b.total + " 个任务。沿入口跳过空转，找到第一处有效选路就停止归因。后面的公共组件仍计入全路径。单步仅表示看见一个操作边界。",
+    "",
+    ...overview(b).slice(2).flatMap((v) => [v, ""]),
+    "Agent 启动子任务的有 " + b.callbackModes.task + " 个，调用单独识别的有 " + b.callbackModes.recognition + " 个，调用单独动作的有 " + b.callbackModes.action + " 个。可重叠。通知和改配置不计入回调。",
+    "",
+    "内置比例按每个任务的内置识别和动作数除以内置、外部组件或命令、代码直接操作三类的总数，再对有操作的任务取平均。只统计能找到的操作。",
     "",
     "### 任务明细与回调",
     "",
-    "| 任务 | 编排 | 业务回调 | 新增节点 | 内置 / 外部 / 直接 | 内置占比 | 未决项 |",
+    "| 任务 | 入口选路 | Agent 调回了什么 | 新增节点 | 内置 / 外部 / 直接 | 内置占比 | 未决项 |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: |",
     ...b.tasks.map(
       (t) => "| " + [
         md(t.name),
-        classes[t.classification][0],
-        callbackLabels[t.callback],
+        labels[t.firstDecision.owner],
+        callbackText(t),
         t.additionalCount,
         [t.builtin, t.custom, t.direct].join(" / "),
         percent(t.builtinShare),
@@ -7893,11 +8181,15 @@ function bridgeReport(b) {
     "",
     "新增节点只统计相对于同一默认配置多找到的资源节点。内置占比按已发现的能力计算，未决项可能影响结果。",
     "",
-    "<details><summary>逐项查看编排证据、回调和未决项</summary>",
+    "<details><summary>全路径统计和逐任务证据</summary>",
+    "",
+    "沿所有可达路径，只见 Pipeline 控制且无未决项的有 " + b.kinds.pipeline + "/" + b.total + "（" + percent(b.independentShare) + "），包含双方控制的共 " + (b.kinds.pipeline + b.kinds.joint) + "/" + b.total + "（" + percent(b.participationShare) + "）。公共组件可能影响多项任务。",
+    "",
     ""
   ];
   for (const t of b.tasks) {
     lines3.push("#### " + md(t.name) + " · " + md(t.entry), "");
+    lines3.push("- 入口　" + md(t.firstDecision.explanation), "- 全路径　" + classes[t.classification][0]);
     if (t.classification === "unknown" && !t.partial) lines3.push("- 尚无足够的有效操作或编排证据。");
     if (t.pipelineEvidence.length)
       lines3.push(
@@ -8025,19 +8317,114 @@ function chart(r) {
   const b = r.agentBridge;
   const title = xml(shorten(r.project, 28));
   let cursor = 32;
+  const parts2 = b ? b.firstDecisions : r.kinds;
+  const groupLabels = {
+    pipeline: "Pipeline",
+    joint: "双方",
+    agent: "Agent",
+    single: "只见单步",
+    unknown: "待确认"
+  };
   const blocks = Object.entries(b ? classes : categories).map(([key, [label, color]], i2) => {
-    const width = total ? (b ?? r).kinds[key] / total * 696 : 0;
+    const width = total ? parts2[key] / total * 696 : 0;
     const x = 32 + (b ? 144 : 176) * i2;
     const block = '<rect x="' + cursor + '" y="236" width="' + width + '" height="12" fill="' + color + '"/>';
     cursor += width;
-    return block + '<circle cx="' + (x + 5) + '" cy="273" r="5" fill="' + color + '"/><text x="' + (x + 19) + '" y="278" class="label">' + label + "　" + (b ?? r).kinds[key] + "</text>";
+    return block + '<circle cx="' + (x + 5) + '" cy="273" r="5" fill="' + color + '"/><text x="' + (x + 19) + '" y="278" class="label">' + (b ? groupLabels[key] : label) + "　" + parts2[key] + "</text>";
   }).join("\n");
-  return '<svg xmlns="http://www.w3.org/2000/svg" width="760" height="335" viewBox="0 0 760 335" role="img" aria-labelledby="title desc">\n<title id="title">' + title + ' · MaaPipelineStats</title><desc id="desc">' + xml(textReport(r)) + '</desc>\n<style>text{font-family:Inter,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#142d41}.label{font-size:15px;font-weight:600}.small{font-size:13px;fill:#52687b}.value{font-size:43px;font-weight:700;letter-spacing:-1px}</style>\n<rect x=".5" y=".5" width="759" height="334" rx="16" fill="#fff" stroke="#d3dfe7"/>\n<path d="M33 34H48L56 26M48 34L56 42" fill="none" stroke="#087e72" stroke-width="3"/><g fill="#087e72"><circle cx="33" cy="34" r="4"/><circle cx="56" cy="26" r="4"/><circle cx="56" cy="42" r="4"/></g><text x="73" y="41" font-size="21" font-weight="700">' + title + '</text>\n<text x="728" y="39" text-anchor="end" class="small">' + xml(shorten(profile(r), 38)) + '</text>\n<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/><text x="32" y="97" class="label">' + (b ? "Pipeline 独立编排" : "任务平均内置占比") + '</text><text x="32" y="146" class="value" style="fill:#087e72">' + percent(b ? b.independentShare : r.builtinShare) + '</text>\n<text x="32" y="174" class="small">可判定 ' + (b ? fractions(b.coverage.tasks) : coverage(r)) + ' 个任务 · 逐任务等权</text><text x="410" y="97" class="label">' + (b ? "Pipeline 参与编排" : "Pipeline 源码占比") + '</text><text x="410" y="146" class="value">' + percent(b ? b.participationShare : r.sources.pipelineShare) + '</text>\n<text x="410" y="174" class="small">' + (b ? "已定位业务回调 " + b.callbacks.confirmed + " / " + total + " 个任务" : "按源码字节数统计") + '</text><text x="32" y="220" class="label">编排分布</text><text x="728" y="220" class="small" text-anchor="end">' + (b ? "展开后内置能力 " + percent(b.builtinShare) + " · 源码占比 " + percent(r.sources.pipelineShare) + " · 部分信息缺失 " + b.partial + " 个任务" : "任务 " + total) + '</text><rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>\n' + blocks + '\n<text x="32" y="314" class="small">MaaPipelineStats</text><text x="728" y="314" class="small" text-anchor="end">静态分析 · 未展开运行时逻辑</text>\n</svg>\n';
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="760" height="335" viewBox="0 0 760 335" role="img" aria-labelledby="title desc">\n<title id="title">' + title + ' · MaaPipelineStats</title><desc id="desc">' + xml(textReport(r)) + '</desc>\n<style>text{font-family:Inter,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#142d41}.label{font-size:15px;font-weight:600}.small{font-size:13px;fill:#52687b}.value{font-size:43px;font-weight:700;letter-spacing:-1px}</style>\n<rect x=".5" y=".5" width="759" height="334" rx="16" fill="#fff" stroke="#d3dfe7"/>\n<path d="M33 34H48L56 26M48 34L56 42" fill="none" stroke="#087e72" stroke-width="3"/><g fill="#087e72"><circle cx="33" cy="34" r="4"/><circle cx="56" cy="26" r="4"/><circle cx="56" cy="42" r="4"/></g><text x="73" y="41" font-size="21" font-weight="700">' + title + '</text>\n<text x="728" y="39" text-anchor="end" class="small">' + xml(shorten(profile(r), 38)) + '</text>\n<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/><text x="32" y="97" class="label">' + (b ? "入口由 Pipeline 选下一步" : "任务平均内置占比") + '</text><text x="32" y="146" class="value" style="fill:#087e72">' + percent(b ? total ? parts2.pipeline / total : null : r.builtinShare) + '</text>\n<text x="32" y="174" class="small">' + (b ? parts2.pipeline + "/" + total + " 个任务 · 后续仍可能使用 Agent" : "可判定 " + coverage(r) + " 个任务") + '</text><text x="410" y="97" class="label">' + (b ? "Agent 调回 Pipeline 的任务" : "Pipeline 源码占比") + '</text><text x="410" y="146" class="value">' + (b ? b.callbacks.confirmed + " / " + total : percent(r.sources.pipelineShare)) + '</text>\n<text x="410" y="174" class="small">' + (b ? "其中启动子任务 " + b.callbackModes.task + " 个 · 未能确认回调 " + b.callbacks.unresolved + " 个" : "按源码字节数统计") + '</text><text x="32" y="220" class="label">入口选路分布</text><text x="728" y="220" class="small" text-anchor="end">' + (b ? "内置操作平均占比 " + percent(b.builtinShare) + " · 源码占比 " + percent(r.sources.pipelineShare) + " · 部分信息缺失 " + b.partial + " 个任务" : "任务 " + total) + '</text><rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>\n' + blocks + '\n<text x="32" y="314" class="small">MaaPipelineStats</text><text x="728" y="314" class="small" text-anchor="end">静态分析 · 未展开运行时逻辑</text>\n</svg>\n';
 }
 function badge(r) {
-  const value = r.agentBridge ? percent(r.agentBridge.participationShare) + " · " + fractions(r.agentBridge.coverage.tasks) : percent(r.builtinShare) + " · " + coverage(r);
+  const value = r.agentBridge ? r.agentBridge.firstDecisions.pipeline + " / " + r.agentBridge.total : percent(r.builtinShare) + " · " + coverage(r);
   const width = 20 + value.length * 7;
-  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + (width + 113) + '" height="22" role="img" aria-label="Pipeline 参与编排与可判定任务数 ' + value + '"><title>Pipeline 参与编排与可判定任务数 ' + value + '</title><rect width="115" height="22" fill="#243e50"/><rect x="113" width="' + width + '" height="22" fill="' + ((r.agentBridge ? r.agentBridge.coverage.tasks.resolved : r.assessed) ? "#087e72" : "#64748b") + '"/><g fill="white" font-family="Verdana,sans-serif" font-size="11" text-anchor="middle"><text x="56.5" y="15">Pipeline flow</text><text x="' + (113 + width / 2) + '" y="15">' + value + "</text></g></svg>\n";
+  const description = r.agentBridge ? "入口由 Pipeline 选下一步的任务数 " : "资源图内置占比和可判定任务数 ";
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + (width + 113) + '" height="22" role="img" aria-label="' + description + value + '"><title>' + description + value + '</title><rect width="115" height="22" fill="#243e50"/><rect x="113" width="' + width + '" height="22" fill="' + ((r.agentBridge ? r.agentBridge.coverage.tasks.resolved : r.assessed) ? "#087e72" : "#64748b") + '"/><g fill="white" font-family="Verdana,sans-serif" font-size="11" text-anchor="middle"><text x="56.5" y="15">' + (r.agentBridge ? "Pipeline first" : "Built-in") + '</text><text x="' + (113 + width / 2) + '" y="15">' + value + "</text></g></svg>\n";
+}
+
+// src/html-report.js
+var esc = (x) => String(x ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, " ");
+var location = (e) => esc(e.file) + " L" + esc(e.line);
+var operations2 = {
+  task: "子任务",
+  postTask: "投递任务",
+  action: "动作",
+  recognition: "识别",
+  notify: "通知",
+  next: "修改下一步",
+  override: "覆盖配置",
+  anchor: "设置锚点",
+  controller: "控制器",
+  directAction: "直接动作",
+  directRecognition: "直接识别"
+};
+var status = {
+  resolved: "已找到",
+  unresolved: "未解析",
+  routed: "临时入口",
+  empty: "空操作",
+  disabled: "已禁用",
+  notification: "通知",
+  direct: "直接执行",
+  temporary: "临时节点",
+  mutation: "修改配置"
+};
+var pathLabels = {
+  pipeline: "只见 Pipeline 控制",
+  agent: "只见 Agent 控制",
+  joint: "两边都有控制",
+  single: "只见单步",
+  unknown: "待确认"
+};
+var ratio2 = (x, y) => y ? percent(x / y) : "—";
+function evidence2(r) {
+  return "<li><b>" + esc(r.pipelineNode) + " → " + esc(r.name || "未命名组件") + "</b> · " + (r.registration ? location(r.registration) : "未定位注册") + (r.transparent ? " · 转发或辅助" : "") + (r.incomplete ? " · 分析不完整" : "") + "<br>" + r.sources.map(esc).join(" / ") + r.effects.map(
+    (e) => "<div>" + operations2[e.op] + " → " + esc(e.target ?? "目标未知") + " · " + status[e.status] + (e.conditional ? " · 条件路径" : "") + (e.dynamic ? " · 动态" : "") + (e.origin === "param" ? " · 来自参数" : "") + " · " + location(e) + (e.next?.length ? " → " + e.next.map((x) => esc(x?.name ?? x)).join("、") : "") + (e.targetFile ? " → " + esc(e.targetFile) : "") + (e.accepted ? "<br>当前可达 " + e.accepted.length + "/" + e.candidates.length + "　" + e.accepted.map(esc).join("、") : "") + (e.possibleTargets?.length ? "<br>仅候选，未计入回调　" + e.possibleTargets.map(esc).join("、") : "") + "</div>"
+  ).join("") + "</li>";
+}
+function row2(t) {
+  const f = t.firstDecision, issues = [...t.profileIssues, ...t.diagnostics];
+  const calls3 = t.relationships;
+  const importance = (r) => Number(r.pipelineNode === f.node) * 4 + Number(r.effects.some((e) => e.status === "resolved" || e.status === "routed")) * 2 + Number(r.control);
+  const ordered = [...calls3].sort((a, b) => importance(b) - importance(a));
+  return '<details class="task" data-mix="' + t.operationMix + '" data-owner="' + f.owner + '" data-callback="' + t.callback + '" data-partial="' + t.partial + '"><summary><strong>' + esc(t.name) + '</strong><span class="owner ' + f.owner + '">' + labels[f.owner] + "</span><span>" + callbackText(t) + '</span><span class="num">' + percent(t.builtinShare) + '</span><span class="num">' + (issues.length || "—") + "</span></summary><section><b>" + esc(f.explanation) + "</b><p>入口 " + esc(t.entry) + "　·　全路径" + pathLabels[t.classification] + "　·　比仅查资源多找到 " + t.additionalCount + " 个节点</p><p>内置 " + t.builtin + "　外部 " + t.custom + "　直接执行 " + t.direct + "　·　内置占比 " + (t.builtinShare === null ? "—" : t.builtin + "/" + (t.builtin + t.custom + t.direct) + " = " + percent(t.builtinShare)) + "</p>" + (f.next.length ? "<p>入口候选　" + f.next.map(esc).join("、") + "</p>" : "") + (t.pipelineEvidence.length ? "<p>资源跳转举例　" + t.pipelineEvidence.slice(0, 2).map((x) => esc(x.from) + " → " + x.to.slice(0, 3).map(esc).join("、")).join(" ／ ") + "</p>" : "") + (issues.length ? "<details><summary>还有 " + issues.length + " 项未确认</summary><ul>" + issues.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul></details>" : "") + (t.callbackTargets.length ? "<details><summary>查看 " + t.callbackTargets.length + " 个回调目标</summary>" + t.callbackTargets.map(esc).join("、") + "</details>" : "") + (t.relationships.length ? "<h3>组件与调用位置</h3><ul>" + ordered.slice(0, 3).map(evidence2).join("") + "</ul>" : "") + (t.relationships.length > 3 ? "<details><summary>全部 " + t.relationships.length + " 个组件绑定</summary><ul>" + t.relationships.map(evidence2).join("") + "</ul></details>" : "") + "</section></details>";
+}
+var css = `
+*{box-sizing:border-box}body{margin:0;background:#f5f7f9;color:#182e3a;font:15px/1.65 system-ui,'Microsoft YaHei',sans-serif}main{max-width:1180px;margin:auto;padding:36px 30px 56px}header,nav,.between{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}header{border-bottom:1px solid #d5dee4;padding-bottom:16px;color:#506672}header b{letter-spacing:.04em;color:#056a5f}h1{font-size:32px;margin:24px 0 0;line-height:1.35}h2{font-size:20px;margin:0}h3{font-size:15px;margin-bottom:4px}p{margin:6px 0;color:#485d69}small{font-size:13px;color:#526772}button,input,select{font:inherit;color:inherit;border:1px solid #ccd7df;border-radius:7px;background:white;padding:6px 10px;max-width:100%}button,select,summary{cursor:pointer}summary:hover,button:hover{background:#f1f6f8}:focus-visible{outline:3px solid #2985b3;outline-offset:2px}.cards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:20px 0 14px}.pipeline{--ink:#007267}.agent{--ink:#a54c17}.joint{--ink:#405db0}.single{--ink:#805496}.unknown{--ink:#5b6974}.card{position:relative;border-top:3px solid var(--ink);text-align:left;padding:14px 16px;color:var(--ink);font-weight:600}.card[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}.card strong{display:block;font:700 34px/1.55 system-ui;font-variant-numeric:tabular-nums}.card small{font-weight:400}.tip{display:none;position:absolute;top:100%;left:0;z-index:3;width:275px;background:#172f3e;color:white;font:14px/1.6 system-ui;padding:14px;border-radius:8px;box-shadow:0 5px 20px #152c3922;overflow-wrap:anywhere}.card:nth-last-child(-n+2) .tip{left:auto;right:0}.card:not(.dismiss):focus-visible .tip{display:block}@media(hover:hover){.card:not(.dismiss):hover .tip{display:block}}.panel{background:white;border:1px solid #dbe3e9;border-radius:10px;padding:16px 20px;margin:16px 0 26px}.panel strong{color:#006e63}.panel details{margin-top:8px}nav{justify-content:flex-start;margin:12px 0}input{flex:1;min-width:160px}.table{background:white;border:1px solid #dbe3e9;border-radius:9px}.head,.task>summary{display:grid;grid-template-columns:1.25fr 1fr 1.55fr .6fr .4fr 16px;align-items:center;gap:12px;padding:14px 18px}.head{background:#edf2f6;color:#486071;font-size:13px;padding-block:10px}.task{border-top:1px solid #e5ebef}.task>summary:after{content:'＋';color:#607784}.task[open]>summary:after{content:'−'}.task[open]>summary{background:#f0f7f6}.num{text-align:right;font-variant-numeric:tabular-nums}.owner{color:var(--ink);font-weight:600}section{padding:18px 24px 22px;background:#fbfcfd;font-size:14px}section details{margin-top:10px}section summary,.panel summary{color:#006b60;font-weight:600}li{margin:6px 0}ul{padding-left:22px;margin:6px 0}li div{color:#455d6b}main,li,summary>*{overflow-wrap:anywhere;min-width:0}footer{margin-top:20px}#empty{padding:20px;text-align:center}
+@media(max-width:860px){.cards{grid-template-columns:repeat(3,1fr)}.card:nth-child(4) .tip{left:0;right:auto}.card:nth-child(3) .tip{left:auto;right:0}.head{display:none}.task>summary{grid-template-columns:1fr 1fr 18px;gap:5px 12px}.task>summary:after{grid-area:1/3}.task>summary strong{grid-column:1/3}.num{text-align:left}.num:nth-child(4):before{content:'内置占比 '}.num:nth-child(5):before{content:'未决项 '}.task>summary span:nth-child(4){grid-column:1}.task>summary span:nth-child(3){grid-column:2}}
+@media(max-width:580px){main{padding:18px 14px}h1{font-size:24px}.cards{grid-template-columns:1fr 1fr;gap:8px}.card{padding:10px;font-size:14px}.card strong{font-size:27px}.card:nth-child(odd) .tip{left:0;right:auto}.card:nth-child(even) .tip{left:auto;right:0}.tip{max-width:80vw}.panel,section,.task>summary{padding:12px}input{flex-basis:100%}body{font-size:14px}nav{gap:7px}}
+`;
+var script = `
+const $=id=>document.getElementById(id), rows=Array.from(document.querySelectorAll('.task')), cards=Array.from(document.querySelectorAll('.card'));
+function filter(){
+ const q=$('q').value.trim().toLowerCase(),owner=$('owner').value,state=$('state').value;
+ let count=0;
+ for(const row of rows){const data=row.dataset;
+ row.hidden=!!((owner&&data.owner!==owner)||(state.startsWith('mix-')?data.mix!==state.slice(4):state==='partial'?data.partial!=='true':state&&data.callback!==state)||(q&&!row.textContent.toLowerCase().includes(q)));
+ if(!row.hidden)count++;
+ }
+ for(const c of cards)c.setAttribute('aria-pressed',String(c.dataset.key===owner));
+ $('count').textContent=count+' / '+rows.length+' 个任务';$('empty').hidden=count>0;
+}
+for(const c of cards){
+ c.onpointerleave=c.onblur=()=>c.classList.remove('dismiss');
+ c.onkeydown=e=>{if(e.key==='Escape')c.classList.add('dismiss')};
+}
+for(const c of cards)c.onclick=()=>{c.classList.add('dismiss');$('owner').value=$('owner').value===c.dataset.key?'':c.dataset.key;filter()};
+$('q').oninput=$('state').onchange=$('owner').onchange=filter;
+$('reset').onclick=()=>{$('q').value=$('owner').value=$('state').value='';filter()};filter();
+`;
+function htmlReport(r) {
+  const b = r.agentBridge;
+  const title = esc(r.project) + " · MaaPipelineStats";
+  const doc = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + "</title><style>" + css + "</style><main><header><b>MaaPipelineStats</b><span>" + esc([r.profile.resource, r.profile.controller].filter(Boolean).join(" / ") || "默认目录") + "　·　静态分析</span></header>";
+  if (!b)
+    return doc + "<h1>" + title + "</h1><p>仅资源图 · " + r.graph.tasks.length + " 个任务。详见 report.md。</p></main></html>\n";
+  const cards = Object.entries(labels).map(([k, label]) => {
+    const tasks = b.tasks.filter((t) => t.firstDecision.owner === k), n = tasks.length;
+    return '<button class="card ' + k + '" data-key="' + k + '" aria-describedby="tip-' + k + '">' + label + "<strong>" + n + "</strong><small>" + ratio2(n, b.total) + "　·　" + n + "/" + b.total + '</small><span role="tooltip" class="tip" id="tip-' + k + '">' + definitions[k] + " 共 " + n + "/" + b.total + " 个任务，" + tasks.filter((t) => t.partial).length + " 个信息不全。" + tasks.slice(0, 2).map((t) => esc(t.name)).join("、") + "</span></button>";
+  }).join("");
+  const frac = (c) => c.total ? c.resolved + "/" + c.total : "无适用样本";
+  return doc + "<h1>" + esc(r.project) + " · 任务开始后，谁选下一步？</h1><p>共 " + b.total + ' 个任务。只看入口的第一处有效决定，后面调用的公共组件不会改变这一步。点击分类可筛选任务。</p><div class="cards">' + cards + '</div><div class="panel"><div class="between"><span>Agent 调回 Pipeline 的任务　<strong>' + b.callbacks.confirmed + " / " + b.total + "</strong></span><span>识别和动作中，内置能力平均占 <strong>" + percent(b.builtinShare) + "</strong></span></div><p>只见内置操作 " + b.operationMix.builtinOnly + " 个，内置和外部都有 " + b.operationMix.mixed + " 个，只见外部操作 " + b.operationMix.externalOnly + " 个，证据不足 " + b.operationMix.unknown + " 个。</p><p>Agent 启动子任务 " + b.callbackModes.task + " 个，调用单独识别 " + b.callbackModes.recognition + " 个，调用单独动作 " + b.callbackModes.action + " 个，可重叠。未见回调 " + b.callbacks.none + " 个，未能确认 " + b.callbacks.unresolved + " 个。</p><small>注册匹配 " + frac(b.coverage.registrations) + "　·　动态调用点解析 " + frac(b.coverage.dynamicSites) + "　·　改图参数解析 " + frac(b.coverage.mutationSites) + "　·　语法树局部出错 " + b.parse.partial.length + " 份　·　信息不全 " + b.partial + " 个任务</small><details><summary>怎么计算？哪些地方还不确定？</summary><p>" + Object.entries(labels).map(([k, label]) => label + "　" + definitions[k]).join("<br>") + "</p><p>动态调用点只统计已发现的非字面量任务、识别和动作调用。改图参数单独按调用位置计算，不能证明修改后的路线实际执行。每个任务分别统计内置识别与动作、外部组件与命令、代码直接操作。外部包括组件、命令和直接调用。只发现内置操作但有未决项的任务列为证据不足。先算内置数占三者总和的比例，再对有操作的 " + b.assessed + " 个任务等权平均。通知、空操作和透明转发不计入。回调要求找到资源中的业务目标。</p><p>沿全部可达路径，只有 Pipeline 控制且没有未决项的有 " + b.kinds.pipeline + " 个，两边都控制的有 " + b.kinds.joint + " 个。公共组件可能同时影响很多任务。Pipeline 源码占 " + percent(r.sources.pipelineShare) + "，按字节计算。</p>" + r.warnings.map((w) => "<p>" + esc(w) + "</p>").join("") + '</details></div><div class="between"><h2>逐个任务看证据</h2><span id="count" aria-live="polite"></span></div><nav><input type="search" id="q" aria-label="搜索任务、节点或组件" placeholder="搜索任务、节点或组件"><select id="owner" aria-label="入口选路"><option value="">全部入口</option>' + Object.entries(labels).map(([k, v]) => '<option value="' + k + '">' + v + "</option>").join("") + '</select><select id="state" aria-label="回调与未决项"><option value="">全部情况</option><option value="confirmed">找到回调</option><option value="none">未见回调</option><option value="unresolved">未能确认回调</option><option value="partial">还有未决项</option><option value="mix-builtinOnly">只见内置操作</option><option value="mix-mixed">内置和外部都有</option><option value="mix-externalOnly">只见外部操作</option><option value="mix-unknown">操作证据不足</option></select><button id="reset">清空筛选</button></nav><div class="table"><div class="head"><span>任务</span><span>入口选路</span><span>Agent 调回了什么</span><span class="num">内置占比</span><span class="num">未决项</span></div>' + b.tasks.map(row2).join("") + '<p hidden id="empty">没有符合条件的任务</p></div><footer><small>只分析默认配置和可静态追踪的代码。无法由此推断实际执行次数、耗时或项目质量。完整数据见 report.json。</small></footer></main><script>' + script + "</script></html>\n";
 }
 
 // src/output.js
@@ -8052,6 +8439,7 @@ function writeReports(dir, report) {
   const items = {
     "report.json": JSON.stringify(report, null, 2) + "\n",
     "report.md": markdownReport(report),
+    "report.html": htmlReport(report),
     "summary.svg": chart(report),
     "badge.svg": badge(report)
   };
@@ -8067,7 +8455,7 @@ function writeReports(dir, report) {
 // src/action.js
 var input = (key) => process.env["INPUT_" + key.toUpperCase()]?.trim() || void 0;
 var lines2 = (key) => input(key)?.split(/\r?\n/).map((line2) => line2.trim()).filter(Boolean);
-var ratio2 = (value) => value == null ? "" : (value * 100).toFixed(2);
+var ratio3 = (value) => value == null ? "" : (value * 100).toFixed(2);
 function inWorkspace(workspace, value) {
   const path = (0, import_node_path5.relative)(workspace, value);
   if (path === ".." || path.startsWith(".." + import_node_path5.sep) || (0, import_node_path5.isAbsolute)(path))
@@ -8098,16 +8486,19 @@ async function main() {
     }
     if (process.env.GITHUB_OUTPUT) {
       const outputs = {
-        "independent-percent": ratio2(report.agentBridge.independentShare),
-        "participation-percent": ratio2(report.agentBridge.participationShare),
-        "expanded-builtin-percent": ratio2(report.agentBridge.builtinShare),
+        ...Object.fromEntries(
+          Object.entries(report.agentBridge.firstDecisions).map(([key, n]) => ["entry-" + key + "-count", n])
+        ),
+        "independent-percent": ratio3(report.agentBridge.independentShare),
+        "participation-percent": ratio3(report.agentBridge.participationShare),
+        "expanded-builtin-percent": ratio3(report.agentBridge.builtinShare),
         "callback-count": report.agentBridge.callbacks.confirmed,
         "unknown-count": report.agentBridge.kinds.unknown,
         "partial-count": report.agentBridge.partial,
-        "registration-percent": ratio2(report.agentBridge.coverage.registrations.rate),
-        "dynamic-percent": ratio2(report.agentBridge.coverage.dynamicSites.rate),
-        "builtin-percent": ratio2(report.builtinShare),
-        "pipeline-percent": ratio2(report.sources.pipelineShare),
+        "registration-percent": ratio3(report.agentBridge.coverage.registrations.rate),
+        "dynamic-percent": ratio3(report.agentBridge.coverage.dynamicSites.rate),
+        "builtin-percent": ratio3(report.builtinShare),
+        "pipeline-percent": ratio3(report.sources.pipelineShare),
         "task-count": report.graph.tasks.length,
         "assessed-count": report.assessed,
         "delegated-count": report.kinds.delegated

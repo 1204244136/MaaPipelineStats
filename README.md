@@ -20,14 +20,25 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 
 | 输出文件 | 用途 |
 | --- | --- |
+| `report.html` | 离线交互报告。可搜索任务、节点或组件，按入口、回调和操作类型筛选，展开查看源码位置与未决项 |
 | `report.md` | 逐任务查看入口、分支、判定、节点样例与未解析引用 |
 | `report.json` | 查看完整文件清单、资源层顺序、任务证据及原始计数 |
-| `summary.svg` | 展示独立编排率、参与编排率、任务分布和分析限制 |
-| `badge.svg` | 展示 Pipeline 参与编排率和编排可判定数，例如 ![示例徽章](examples/report/badge.svg) |
+| `summary.svg` | 展示入口选路分布、Agent 回调任务数和静态分析限制 |
+| `badge.svg` | 展示入口由 Pipeline 选下一步的任务数与总数，例如 ![示例徽章](examples/report/badge.svg) |
 
 ## 怎么看结果
 
-先看 **Pipeline 独立编排率** 和 **Pipeline 参与编排率**，再看可判定数、未决项和具体调用。两项比率的分母都是当前资源包、控制器选中的全部 PI 任务。每个任务一票。没有选中任务时显示破折号。
+打开本地的 [report.html](examples/report/report.html)，先看三个问题。悬停或用 Tab 聚焦卡片可查看定义、分母、示例和缺失信息，按 Esc 收起提示。点击卡片或用下拉框筛选，展开任务可复查跳转、组件注册和调用位置。触屏可展开“怎么计算”。
+
+1. **任务开始后，谁选下一步？** 从 PI 入口沿唯一有实际操作的路径跳过空节点和透明的单目标参数转发。遇到有效的顺序、分支、循环或参数指定的步骤，就看同一位置是否也有代码调度。代码选定子任务、控制执行或改写路线时记 Agent，同时有两侧证据记双方。只见一次操作和缺乏证据分别列出。这个结果只描述首次决定，入口前置检查也可能算作首次决定。
+2. **往后用了哪些操作？** 看只见内置、内置和外部都有、只见外部和证据不足四类。外部包含非透明组件、外部命令和代码直接操作。未找到任何操作或只见内置但仍有未决项时，列为证据不足。存在外部证据的任务也可能还有未决项。点击“只见外部操作”可复查任务是否只是调用了代码。
+3. **Agent 有没有调回 Pipeline？** 查实际找到了哪些子任务、识别或动作。单独读取配置、发通知、直接操作控制器不算回调。候选目标与已解析的目标分开列出。
+
+比如一个入口先按 OCR 结果跳转，后面调用公共导航组件，导航代码又启动了几个子任务。此时入口由 Pipeline 选下一步，全路径两侧都有控制，同时能查到业务回调。三项可以同时成立。
+
+### 全路径统计与兼容字段
+
+原有 **Pipeline 独立编排率** 和 **Pipeline 参与编排率** 保留在 JSON 与 Markdown 的全路径详情里。两项比率的分母都是当前资源包、控制器选中的全部 PI 任务。每个任务一票。没有选中任务时显示破折号。
 
 | 编排分类 | 证据 |
 | --- | --- |
@@ -51,16 +62,17 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 
 ### 证据与覆盖率
 
-`report.json` 采用版本 2。资源图保存在 `graph`，跨语言结果保存在 `agentBridge`。每个任务的 `relationships` 列出节点、来源文件、注册位置和调用点。每条调用的 `op`、`origin`、`conditional`、`status`、`targetFile` 区分操作、参数来源、条件路径、解析状态和目标资源。临时入口同时列出 `candidates` 与当前可达的 `accepted`。新增节点数等于展开后的可达资源节点名集合减去相同任务资源图的可达集合大小。
+`report.json` 采用版本 2。新增 `agentBridge.firstDecisions` 和 `agentBridge.operationMix` 两组任务计数。逐任务的 `firstDecision` 含 `owner`、决策节点 `node`、资源候选 `next`、控制组件 `components` 和判定说明 `explanation`。`operationMix` 保存操作类别。资源图保存在 `graph`，跨语言结果保存在 `agentBridge`。每个任务的 `relationships` 列出节点、来源文件、注册位置和调用点。每条调用的 `op`、`origin`、`conditional`、`status`、`targetFile` 区分操作、参数来源、条件路径、解析状态和目标资源。临时入口同时列出 `candidates` 与当前可达的 `accepted`。新增节点数等于展开后的可达资源节点名集合减去相同任务资源图的可达集合大小。
 
 | 覆盖项 | 计算方法 |
 | --- | --- |
 | 编排可判定 | 已归入前四类的任务数 / 选中任务数 |
 | 注册匹配 | 唯一匹配到实现的可达 Custom 数 / 可达 Custom 总数，按类型与名称去重 |
 | 动态调用点解析 | 所有已见上下文都能解析的动态调用点 / 发现的动态调用点，按文件、行号和调用类型去重 |
+| 改图参数解析 | `coverage.mutationSites` 单列已发现的改图、后继及锚点调用，所有已见上下文均能提取参数才算解析成功。不能据此推断执行结果 |
 | 部分信息缺失 | 存在配置或调用未决项的任务数，可与共同编排重叠 |
 
-动态调用点覆盖只衡量分析器已发现的非字面量调用。没有适用样本的比例显示破折号。解析器未覆盖的语法、间接调用和代码路径仍可能漏报。
+动态调用点覆盖只衡量分析器已发现的非字面量任务、识别与动作调用。Go 支持部分嵌套 JSON 标签、定长数组、数值下标、多参数格式化、条件过滤及直接传入的函数回调。未知键的有限映射只列出能匹配资源的 `possibleTargets`，不把这些候选当作已调用。没有适用样本的比例显示破折号。解析器未覆盖的语法、间接调用和代码路径仍可能漏报。
 
 ### Pipeline 源码占比
 
@@ -77,7 +89,7 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 | `--pipeline-root <路径>` | 替换自动识别的 Pipeline 目录，可多次指定，按传入顺序叠加。直接指向含节点文件的目录 |
 | `--agent-root <路径>` | 替换 Agent 源码搜索范围，可多次指定 |
 | `--exclude <路径>` | 按完整文件或目录前缀排除，可多次指定，不使用 glob |
-| `--out <目录>` | 写入四份报告，可覆盖同名报告。相对于当前命令行目录 |
+| `--out <目录>` | 写入五份报告，可覆盖同名报告。相对于当前命令行目录 |
 
 输入路径相对于被测项目根目录。Git 工作树读取已跟踪路径的当前文件内容，包含未提交编辑。普通目录递归读取常规文件。不会跟随软链接或自动检出子模块。
 
@@ -114,7 +126,7 @@ jobs:
           path: maa-stats/
 ```
 
-Action 已打包依赖，自动写入 Job Summary。可选输入 `interface`、`resource`、`controller` 与 CLI 一致。`agent-roots`、`pipeline-roots` 和 `exclude` 每行写一个路径。输出 `independent-percent`、`participation-percent`、`expanded-builtin-percent`、`registration-percent`、`dynamic-percent` 为 0–100 数值，无分母时为空。计数包括 `callback-count`、`unknown-count` 和 `partial-count`。保留资源图的 `builtin-percent`、`task-count`、`assessed-count`、`delegated-count` 和源码的 `pipeline-percent`。
+Action 已打包依赖，自动写入 Job Summary。可选输入 `interface`、`resource`、`controller` 与 CLI 一致。`agent-roots`、`pipeline-roots` 和 `exclude` 每行写一个路径。新增入口分组计数 `entry-pipeline-count`、`entry-agent-count`、`entry-joint-count`、`entry-single-count`、`entry-unknown-count`。输出 `independent-percent`、`participation-percent`、`expanded-builtin-percent`、`registration-percent`、`dynamic-percent` 为 0–100 数值，无分母时为空。计数包括 `callback-count`、`unknown-count` 和 `partial-count`。保留资源图的 `builtin-percent`、`task-count`、`assessed-count`、`delegated-count` 和源码的 `pipeline-percent`。
 
 默认流程只生成报告，不提交或发布文件。要嵌入 README，可将所选 SVG 保存到被测仓库中的文档目录，再用相对路径引用。
 
@@ -139,4 +151,4 @@ npm run demo
 npm run check
 ```
 
-`npm run check` 运行测试，并检查打包后的 Action 和演示报告能否复现。CI 还会执行本仓库的 Action，核对输出变量及四份报告。
+`npm run check` 运行测试，并检查打包后的 Action 和演示报告能否复现。CI 还会执行本仓库的 Action，核对输出变量及五份报告。
