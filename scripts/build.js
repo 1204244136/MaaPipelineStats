@@ -1,12 +1,19 @@
 import { build } from 'esbuild';
-import { readFileSync, mkdirSync, copyFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, mkdirSync, copyFileSync, writeFileSync } from 'node:fs';
+
+function copyWasm(source, destination) {
+  copyFileSync(source, destination);
+  // Some npm packages ship these data files with executable bits on Unix.
+  chmodSync(destination, 0o644);
+}
+
 const grammar = 'node_modules/@vscode/tree-sitter-wasm';
 mkdirSync('dist/wasm', { recursive: true });
 for (const name of ['go', 'cpp', 'python', 'javascript', 'typescript', 'tsx']) {
   const file = 'tree-sitter-' + name + '.wasm';
-  copyFileSync(grammar + '/wasm/' + file, 'dist/wasm/' + file);
+  copyWasm(grammar + '/wasm/' + file, 'dist/wasm/' + file);
 }
-copyFileSync('node_modules/web-tree-sitter/tree-sitter.wasm', 'dist/wasm/tree-sitter.wasm');
+copyWasm('node_modules/web-tree-sitter/tree-sitter.wasm', 'dist/wasm/tree-sitter.wasm');
 const licenses = ['jsonc-parser/LICENSE.md', 'web-tree-sitter/LICENSE', '@vscode/tree-sitter-wasm/LICENSE'];
 writeFileSync(
   'dist/NOTICES.txt',
