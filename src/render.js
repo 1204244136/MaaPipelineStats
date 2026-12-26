@@ -14,12 +14,192 @@ const qty = (n) => n.toLocaleString('en-US');
 const profile = (r) => [r.profile.resource, r.profile.controller].filter(Boolean).join(' / ') || '默认目录';
 const coverage = (r) => r.assessed + '/' + r.graph.tasks.length;
 
+const classes = {
+  pipeline: ['Pipeline 独立', '#007d71'],
+  joint: ['共同编排', '#4869b6'],
+  agent: ['Agent 编排', '#b85624'],
+  single: ['单步', '#8462a1'],
+  unknown: ['待确认', '#8a9bac'],
+};
+const callbackLabels = { confirmed: '已定位', none: '未见', unresolved: '待确认' };
+const operationLabels = {
+  task: '子任务',
+  postTask: '投递任务',
+  recognition: '识别',
+  action: '动作',
+  next: '修改后继',
+  override: '覆盖',
+  anchor: '锚点',
+  directAction: '直接动作',
+  directRecognition: '直接识别',
+  controller: '控制器',
+  notify: '通知',
+};
+const fractions = (x) => (x.total ? x.resolved + '/' + x.total : '—');
+const overview = (b) =>
+  b
+    ? [
+        'Pipeline 独立编排 ' +
+          percent(b.independentShare) +
+          '  ·  参与编排 ' +
+          percent(b.participationShare) +
+          '  ·  分母 ' +
+          b.total +
+          ' 个任务',
+        Object.entries(classes)
+          .map(([key, [label]]) => label + ' ' + b.kinds[key])
+          .join('  ·  '),
+        'Agent 回调  已定位 ' +
+          b.callbacks.confirmed +
+          '  ·  未见 ' +
+          b.callbacks.none +
+          '  ·  待确认 ' +
+          b.callbacks.unresolved,
+        '展开后内置能力占比 ' +
+          percent(b.builtinShare) +
+          '  ·  有证据 ' +
+          b.assessed +
+          '/' +
+          b.total +
+          '  ·  部分信息缺失 ' +
+          b.partial,
+        '编排可判定 ' +
+          fractions(b.coverage.tasks) +
+          '  ·  注册匹配 ' +
+          fractions(b.coverage.registrations) +
+          '  ·  动态调用点解析 ' +
+          fractions(b.coverage.dynamicSites),
+      ]
+    : [];
+function bridgeReport(b) {
+  if (!b) return [];
+  const lines = [
+    '**Pipeline 独立编排 ' +
+      percent(b.independentShare) +
+      '　｜　参与编排 ' +
+      percent(b.participationShare) +
+      '**',
+    '',
+    '分母为选定的全部 ' + b.total + ' 个任务。参与编排包含独立和共同编排。单步和待确认仍留在分母内。',
+    '',
+    '| ' +
+      Object.values(classes)
+        .map((x) => x[0])
+        .join(' | ') +
+      ' |',
+    '| ---: | ---: | ---: | ---: | ---: |',
+    '| ' +
+      Object.keys(classes)
+        .map((k) => b.kinds[k])
+        .join(' | ') +
+      ' |',
+    '',
+    ...overview(b)
+      .slice(2)
+      .flatMap((x) => [x, '']),
+    '按任务去重，调用子任务 ' +
+      b.callbackModes.task +
+      ' 个，单独识别 ' +
+      b.callbackModes.recognition +
+      ' 个，单独动作 ' +
+      b.callbackModes.action +
+      ' 个。同一任务可有多种调用。未见表示在已分析范围内未发现业务回调。',
+    '',
+    '### 任务明细与回调',
+    '',
+    '| 任务 | 编排 | 业务回调 | 新增节点 | 内置 / 外部 / 直接 | 内置占比 | 未决项 |',
+    '| --- | --- | --- | ---: | ---: | ---: | ---: |',
+    ...b.tasks.map(
+      (t) =>
+        '| ' +
+        [
+          md(t.name),
+          classes[t.classification][0],
+          callbackLabels[t.callback],
+          t.additionalCount,
+          [t.builtin, t.custom, t.direct].join(' / '),
+          percent(t.builtinShare),
+          t.diagnostics.length + t.profileIssues.length,
+        ].join(' | ') +
+        ' |',
+    ),
+    '',
+    '新增节点只统计相对于同一默认配置多找到的资源节点。内置占比按已发现的能力计算，未决项可能影响结果。',
+    '',
+    '<details><summary>逐项查看编排证据、回调和未决项</summary>',
+    '',
+  ];
+  for (const t of b.tasks) {
+    lines.push('#### ' + md(t.name) + ' · ' + md(t.entry), '');
+    if (t.classification === 'unknown' && !t.partial) lines.push('- 尚无足够的有效操作或编排证据。');
+    if (t.pipelineEvidence.length)
+      lines.push(
+        '- Pipeline 跳转样例　' +
+          t.pipelineEvidence
+            .slice(0, 2)
+            .map((e) => md(e.from) + ' → ' + e.to.slice(0, 4).map(md).join('、'))
+            .join('　/　'),
+      );
+    if (t.agentEvidence.length)
+      lines.push('- Agent 控制证据　' + t.agentEvidence.slice(0, 6).map(md).join('、'));
+    const links = t.relationships.flatMap((r) => r.effects.map((e) => ({ r, e })));
+    const visible = links
+      .filter(({ e }) => ['resolved', 'routed', 'notification'].includes(e.status))
+      .sort((x, y) => Number(x.e.status === 'notification') - Number(y.e.status === 'notification'));
+    for (const { r, e } of visible.slice(0, 8)) {
+      const suffix = e.candidates
+        ? '（候选 ' + e.candidates.length + '，当前可达 ' + e.accepted.length + '）'
+        : e.conditional
+          ? '（条件路径）'
+          : '';
+      lines.push(
+        '- ' +
+          md(r.pipelineNode) +
+          ' → ' +
+          md(r.name) +
+          ' → ' +
+          (e.status === 'notification' ? '通知' : (operationLabels[e.op] ?? md(e.op))) +
+          ' ' +
+          md(e.target) +
+          suffix +
+          ' · ' +
+          md(e.file) +
+          ' L' +
+          e.line,
+      );
+    }
+    if (
+      !visible.length &&
+      !t.relationships.length &&
+      t.classification !== 'unknown' &&
+      !t.pipelineEvidence.length
+    )
+      lines.push('- 入口 ' + md(t.entry) + '，只定位到一个操作步骤。');
+    if (!visible.length && t.relationships.length) {
+      for (const r of t.relationships.slice(0, 3))
+        lines.push(
+          '- ' +
+            md(r.pipelineNode) +
+            ' → ' +
+            md(r.name ?? '未命名') +
+            (r.registration ? ' · ' + md(r.registration.file) + ' L' + r.registration.line : ''),
+        );
+    }
+    for (const item of [...t.profileIssues, ...t.diagnostics].slice(0, 5)) lines.push('- 未决　' + md(item));
+    if (visible.length > 8 || t.diagnostics.length + t.profileIssues.length > 5)
+      lines.push('- 完整证据见 report.json 的 agentBridge.tasks。');
+    lines.push('');
+  }
+  lines.push('</details>', '', '### 仅按资源与默认选项统计', '');
+  return lines;
+}
 export function textReport(r) {
   const { graph: g, sources: s } = r;
   return (
     [
       clean(r.project) + '  ·  ' + clean(profile(r)),
-      '任务平均内置占比  ' + percent(r.builtinShare) + '  ·  可判定 ' + coverage(r),
+      ...overview(r.agentBridge),
+      '资源图任务平均内置占比  ' + percent(r.builtinShare) + '  ·  可判定 ' + coverage(r),
       Object.entries(categories)
         .map(([k, [label]]) => label + ' ' + r.kinds[k])
         .join('  ·  '),
@@ -50,7 +230,8 @@ export function markdownReport(r) {
   const lines = [
     '## ' + md(r.project) + ' · MaaPipelineStats',
     '',
-    '**任务平均内置占比 ' +
+    ...bridgeReport(r.agentBridge),
+    '**资源图任务平均内置占比 ' +
       percent(r.builtinShare) +
       '**　可判定 ' +
       coverage(r) +
@@ -92,7 +273,7 @@ export function markdownReport(r) {
       ' 个兼有两者。',
     '',
     ...r.warnings.map((w) => '> ' + md(w) + '\n'),
-    '### 任务明细',
+    '### 资源图明细',
     '',
     '| 任务 | 判定 | 内置占比 | 内置 | 外部 | 分支节点 | 可达 |',
     '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
@@ -147,7 +328,7 @@ export function markdownReport(r) {
     '',
     '</details>',
     '',
-    '仅反映静态可达关系。未展开选项、运行时改图和外部实现，不能据此推断运行耗时、开发工作量或项目质量。',
+    '仅反映静态可达关系。仅展开可静态解析的默认配置和 Agent 调用，不能据此推断运行耗时、开发工作量或项目质量。',
     '',
   );
   return lines.join('\n');
@@ -166,12 +347,13 @@ function shorten(value, units) {
 
 export function chart(r) {
   const total = r.graph.tasks.length;
+  const b = r.agentBridge;
   const title = xml(shorten(r.project, 28));
   let cursor = 32;
-  const blocks = Object.entries(categories)
+  const blocks = Object.entries(b ? classes : categories)
     .map(([key, [label, color]], i) => {
-      const width = total ? (r.kinds[key] / total) * 696 : 0;
-      const x = 32 + 176 * i;
+      const width = total ? ((b ?? r).kinds[key] / total) * 696 : 0;
+      const x = 32 + (b ? 144 : 176) * i;
       const block =
         '<rect x="' + cursor + '" y="236" width="' + width + '" height="12" fill="' + color + '"/>';
       cursor += width;
@@ -187,7 +369,7 @@ export function chart(r) {
         '" y="278" class="label">' +
         label +
         '　' +
-        r.kinds[key] +
+        (b ?? r).kinds[key] +
         '</text>'
       );
     })
@@ -210,25 +392,33 @@ export function chart(r) {
     xml(shorten(profile(r), 38)) +
     '</text>\n' +
     '<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/>' +
-    '<text x="32" y="97" class="label">任务平均内置占比</text><text x="32" y="146" class="value" style="fill:#087e72">' +
-    percent(r.builtinShare) +
+    '<text x="32" y="97" class="label">' +
+    (b ? 'Pipeline 独立编排' : '任务平均内置占比') +
+    '</text><text x="32" y="146" class="value" style="fill:#087e72">' +
+    percent(b ? b.independentShare : r.builtinShare) +
     '</text>\n' +
     '<text x="32" y="174" class="small">可判定 ' +
-    coverage(r) +
+    (b ? fractions(b.coverage.tasks) : coverage(r)) +
     ' 个任务 · 逐任务等权</text>' +
-    '<text x="410" y="97" class="label">Pipeline 源码占比</text><text x="410" y="146" class="value">' +
-    percent(r.sources.pipelineShare) +
+    '<text x="410" y="97" class="label">' +
+    (b ? 'Pipeline 参与编排' : 'Pipeline 源码占比') +
+    '</text><text x="410" y="146" class="value">' +
+    percent(b ? b.participationShare : r.sources.pipelineShare) +
     '</text>\n' +
     '<text x="410" y="174" class="small">' +
-    qty(r.sources.pipelineFiles.length) +
-    ' 份 Pipeline · ' +
-    qty(r.sources.agentFiles.length) +
-    ' 份 Agent 源文件</text>' +
-    '<text x="32" y="220" class="label">任务构成</text><text x="728" y="220" class="small" text-anchor="end">静态可达 ' +
-    qty(r.graph.reachableNodeCount) +
-    ' / ' +
-    qty(r.graph.nodeCount) +
-    ' 个节点</text>' +
+    (b ? '已定位业务回调 ' + b.callbacks.confirmed + ' / ' + total + ' 个任务' : '按源码字节数统计') +
+    '</text>' +
+    '<text x="32" y="220" class="label">编排分布</text><text x="728" y="220" class="small" text-anchor="end">' +
+    (b
+      ? '展开后内置能力 ' +
+        percent(b.builtinShare) +
+        ' · 源码占比 ' +
+        percent(r.sources.pipelineShare) +
+        ' · 部分信息缺失 ' +
+        b.partial +
+        ' 个任务'
+      : '任务 ' + total) +
+    '</text>' +
     '<rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>\n' +
     blocks +
     '\n<text x="32" y="314" class="small">MaaPipelineStats</text><text x="728" y="314" class="small" text-anchor="end">静态分析 · 未展开运行时逻辑</text>\n</svg>\n'
@@ -236,23 +426,25 @@ export function chart(r) {
 }
 
 export function badge(r) {
-  const value = percent(r.builtinShare) + ' · ' + coverage(r);
+  const value = r.agentBridge
+    ? percent(r.agentBridge.participationShare) + ' · ' + fractions(r.agentBridge.coverage.tasks)
+    : percent(r.builtinShare) + ' · ' + coverage(r);
   const width = 20 + value.length * 7;
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" width="' +
     (width + 113) +
-    '" height="22" role="img" aria-label="任务平均内置占比与可判定任务数 ' +
+    '" height="22" role="img" aria-label="Pipeline 参与编排与可判定任务数 ' +
     value +
     '">' +
-    '<title>任务平均内置占比与可判定任务数 ' +
+    '<title>Pipeline 参与编排与可判定任务数 ' +
     value +
     '</title>' +
     '<rect width="115" height="22" fill="#243e50"/><rect x="113" width="' +
     width +
     '" height="22" fill="' +
-    (r.assessed ? '#087e72' : '#64748b') +
+    ((r.agentBridge ? r.agentBridge.coverage.tasks.resolved : r.assessed) ? '#087e72' : '#64748b') +
     '"/>' +
-    '<g fill="white" font-family="Verdana,sans-serif" font-size="11" text-anchor="middle"><text x="56.5" y="15">Pipeline built-ins</text>' +
+    '<g fill="white" font-family="Verdana,sans-serif" font-size="11" text-anchor="middle"><text x="56.5" y="15">Pipeline flow</text>' +
     '<text x="' +
     (113 + width / 2) +
     '" y="15">' +

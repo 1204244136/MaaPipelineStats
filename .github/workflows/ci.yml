@@ -26,11 +26,13 @@ jobs:
           project: examples/demo
       - name: Check Action outputs and report reproducibility
         env:
+          CALLBACKS: ${{ steps.demo.outputs.callback-count }}
           PERCENT: ${{ steps.demo.outputs.builtin-percent }}
           TOTAL: ${{ steps.demo.outputs.task-count }}
           ASSESSED: ${{ steps.demo.outputs.assessed-count }}
           DELEGATED: ${{ steps.demo.outputs.delegated-count }}
         run: |
+          test "$CALLBACKS" = "1"
           test "$PERCENT" = "50.00"
           test "$TOTAL/$ASSESSED/$DELEGATED" = "4/3/1"
           diff -ru examples/report maa-stats

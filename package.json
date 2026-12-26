@@ -17,7 +17,9 @@
     "check": "npm run build && npm test && npm run demo && git diff --exit-code -- dist examples/report"
   },
   "dependencies": {
-    "jsonc-parser": "3.3.1"
+    "@vscode/tree-sitter-wasm": "0.3.1",
+    "jsonc-parser": "3.3.1",
+    "web-tree-sitter": "0.25.10"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

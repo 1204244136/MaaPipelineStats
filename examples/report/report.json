@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "project": "MaaPipelineDemo",
   "profile": {
     "interface": "interface.json",
@@ -9,35 +9,43 @@
       "resource/base/pipeline"
     ],
     "loadedFiles": 1,
+    "defaultFiles": [],
     "totalTasks": 4,
-    "inventory": "git"
+    "inventory": "git",
+    "agentHost": null
   },
   "sources": {
-    "pipelineBytes": 633,
-    "agentBytes": 152,
-    "pipelineShare": 0.8063694267515924,
+    "pipelineBytes": 854,
+    "agentBytes": 590,
+    "pipelineShare": 0.5914127423822715,
     "languages": {
-      "Python": 152
+      "Python": 590
     },
     "pipelineFiles": [
       "resource/base/pipeline/tasks.json"
     ],
     "agentFiles": [
+      "agent/bridge.py",
       "agent/export.py"
     ]
   },
   "graph": {
-    "nodeCount": 7,
-    "customNodeCount": 1,
-    "reachableNodeCount": 6,
+    "nodeCount": 9,
+    "customNodeCount": 2,
+    "reachableNodeCount": 7,
     "reachableBuiltinCount": 3,
-    "reachableCustomCount": 1,
+    "reachableCustomCount": 2,
     "reachableBothCount": 0,
     "tasks": [
       {
         "name": "领取奖励",
         "entry": "ClaimStart",
         "kind": "builtin",
+        "reachableNames": [
+          "ClaimStart",
+          "AlreadyClaimed",
+          "ClaimReward"
+        ],
         "reachable": 3,
         "builtin": 2,
         "custom": 0,
@@ -56,13 +64,17 @@
         "name": "导出识别结果",
         "entry": "FindRecord",
         "kind": "mixed",
+        "reachableNames": [
+          "FindRecord",
+          "Forward"
+        ],
         "reachable": 2,
         "builtin": 1,
         "custom": 1,
         "branches": 0,
         "missing": [],
         "builtinExample": "FindRecord",
-        "customExample": "RunScript",
+        "customExample": "Forward",
         "builtinShare": 0.5,
         "file": "tasks/daily.json",
         "builtinFiles": [
@@ -76,6 +88,9 @@
         "name": "调用脚本",
         "entry": "RunScript",
         "kind": "delegated",
+        "reachableNames": [
+          "RunScript"
+        ],
         "reachable": 1,
         "builtin": 0,
         "custom": 1,
@@ -94,6 +109,9 @@
         "name": "预留入口",
         "entry": "Placeholder",
         "kind": "unknown",
+        "reachableNames": [
+          "Placeholder"
+        ],
         "reachable": 1,
         "builtin": 0,
         "custom": 0,
@@ -117,6 +135,220 @@
   "assessed": 3,
   "builtinShare": 0.5,
   "warnings": [
-    "1 个任务证据不足或引用不完整，参见任务明细。"
-  ]
+    "1 个任务在资源图中证据不足或引用不完整，参见资源图明细。"
+  ],
+  "agentBridge": {
+    "kinds": {
+      "pipeline": 2,
+      "joint": 0,
+      "agent": 0,
+      "single": 1,
+      "unknown": 1
+    },
+    "callbacks": {
+      "confirmed": 1,
+      "none": 3,
+      "unresolved": 0
+    },
+    "callbackModes": {
+      "task": 1,
+      "recognition": 0,
+      "action": 0
+    },
+    "total": 4,
+    "independentShare": 0.5,
+    "participationShare": 0.5,
+    "builtinShare": 0.5555555555555555,
+    "assessed": 3,
+    "partial": 0,
+    "coverage": {
+      "tasks": {
+        "resolved": 3,
+        "total": 4,
+        "rate": 0.75
+      },
+      "registrations": {
+        "resolved": 1,
+        "total": 1,
+        "rate": 1
+      },
+      "dynamicSites": {
+        "resolved": 1,
+        "total": 1,
+        "rate": 1
+      }
+    },
+    "relationshipCount": 1,
+    "registrations": 1,
+    "tasks": [
+      {
+        "name": "领取奖励",
+        "entry": "ClaimStart",
+        "classification": "pipeline",
+        "callback": "none",
+        "callbackModes": {},
+        "callbackTargets": [],
+        "pipelineEvidence": [
+          {
+            "from": "ClaimStart",
+            "to": [
+              "ClaimReward",
+              "AlreadyClaimed"
+            ]
+          }
+        ],
+        "pipelineDecisions": 1,
+        "agentEvidence": [],
+        "builtin": 3,
+        "custom": 0,
+        "direct": 0,
+        "builtinShare": 1,
+        "partial": false,
+        "reachableNames": [
+          "ClaimStart",
+          "ClaimReward",
+          "AlreadyClaimed"
+        ],
+        "additionalNames": [],
+        "additionalCount": 0,
+        "baseReachable": 3,
+        "relationships": [],
+        "diagnostics": [],
+        "profileIssues": []
+      },
+      {
+        "name": "导出识别结果",
+        "entry": "FindRecord",
+        "classification": "pipeline",
+        "callback": "confirmed",
+        "callbackModes": {
+          "task": 1
+        },
+        "callbackTargets": [
+          "CheckExport"
+        ],
+        "pipelineEvidence": [
+          {
+            "from": "FindRecord",
+            "to": [
+              "Forward"
+            ]
+          },
+          {
+            "from": "CheckExport",
+            "to": [
+              "RunScript"
+            ]
+          }
+        ],
+        "pipelineDecisions": 2,
+        "agentEvidence": [],
+        "builtin": 2,
+        "custom": 1,
+        "direct": 0,
+        "builtinShare": 0.6666666666666666,
+        "partial": false,
+        "reachableNames": [
+          "FindRecord",
+          "Forward",
+          "CheckExport",
+          "RunScript"
+        ],
+        "additionalNames": [
+          "CheckExport",
+          "RunScript"
+        ],
+        "additionalCount": 2,
+        "baseReachable": 2,
+        "relationships": [
+          {
+            "pipelineNode": "Forward",
+            "kind": "action",
+            "name": "FollowUp",
+            "sources": [
+              "resource/base/pipeline/tasks.json"
+            ],
+            "registration": {
+              "file": "agent/bridge.py",
+              "line": 8
+            },
+            "bound": true,
+            "effects": [
+              {
+                "op": "task",
+                "target": "CheckExport",
+                "file": "agent/bridge.py",
+                "line": 13,
+                "origin": "param",
+                "conditional": true,
+                "dynamic": true,
+                "status": "resolved",
+                "targetFile": "resource/base/pipeline/tasks.json"
+              }
+            ],
+            "control": false,
+            "transparent": true
+          }
+        ],
+        "diagnostics": [],
+        "profileIssues": []
+      },
+      {
+        "name": "调用脚本",
+        "entry": "RunScript",
+        "classification": "single",
+        "callback": "none",
+        "callbackModes": {},
+        "callbackTargets": [],
+        "pipelineEvidence": [],
+        "pipelineDecisions": 0,
+        "agentEvidence": [],
+        "builtin": 0,
+        "custom": 1,
+        "direct": 0,
+        "builtinShare": 0,
+        "partial": false,
+        "reachableNames": [
+          "RunScript"
+        ],
+        "additionalNames": [],
+        "additionalCount": 0,
+        "baseReachable": 1,
+        "relationships": [],
+        "diagnostics": [],
+        "profileIssues": []
+      },
+      {
+        "name": "预留入口",
+        "entry": "Placeholder",
+        "classification": "unknown",
+        "callback": "none",
+        "callbackModes": {},
+        "callbackTargets": [],
+        "pipelineEvidence": [],
+        "pipelineDecisions": 0,
+        "agentEvidence": [],
+        "builtin": 0,
+        "custom": 0,
+        "direct": 0,
+        "builtinShare": null,
+        "partial": false,
+        "reachableNames": [
+          "Placeholder"
+        ],
+        "additionalNames": [],
+        "additionalCount": 0,
+        "baseReachable": 1,
+        "relationships": [],
+        "diagnostics": [],
+        "profileIssues": []
+      }
+    ],
+    "parse": {
+      "parsed": 2,
+      "unsupported": [],
+      "partial": [],
+      "skipped": []
+    }
+  }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { inspectProject } from '../src/project.js';
+import { inspectProjectWithAgents } from '../src/project.js';
 import { writeReports } from '../src/output.js';
 import { textReport } from '../src/render.js';
 
@@ -41,7 +41,7 @@ try {
   if (values.help) console.log(help);
   else {
     if (positionals.length > 1) throw new Error('Expected at most one project directory. See --help.');
-    const report = inspectProject(positionals[0], {
+    const report = await inspectProjectWithAgents(positionals[0], {
       ...values,
       agentRoots: values['agent-root'],
       pipelineRoots: values['pipeline-root'],

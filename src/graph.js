@@ -35,7 +35,7 @@ const controlActions = new Set(['default', 'donothing', 'stop', 'stoptask']);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const list = (value) => (value == null ? [] : Array.isArray(value) ? value : [value]);
 
-function typeOf(field) {
+export function typeOf(field) {
   const type = object(field) ? field.type : field;
   return typeof type === 'string' ? type.toLowerCase() : type === undefined ? 'default' : '';
 }
@@ -87,7 +87,7 @@ function alwaysHits(node) {
   return [node.roi, node.roi_offset, params?.roi, params?.roi_offset].every(empty);
 }
 
-function describe(name, node) {
+export function describe(name, node) {
   const reco = recognition(node);
   const action = typeOf(node.action);
   const assignments = object(node.anchor)
@@ -147,7 +147,7 @@ export function applyOverride(base, patch) {
 // Matching stops at the first hit, even if its action later fails. Treat
 // on_error independently. An anchor from another node can be unset at runtime,
 // so only a binding on the source node itself can cut off later candidates.
-function candidates(node, lookup) {
+export function candidates(node, lookup) {
   const edges = [];
   for (const group of node.groups) {
     for (let edge of group) {
@@ -258,6 +258,7 @@ function trace({ name, entry }, lookup, union) {
     name,
     entry,
     kind,
+    reachableNames: [...seen.reached],
     reachable: seen.reached.size,
     builtin,
     custom,

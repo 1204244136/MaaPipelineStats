@@ -1,6 +1,56 @@
 ## MaaPipelineDemo · MaaPipelineStats
 
-**任务平均内置占比 50.0%**　可判定 3/4　|　**Pipeline 源码占比 80.6%**
+**Pipeline 独立编排 50.0%　｜　参与编排 50.0%**
+
+分母为选定的全部 4 个任务。参与编排包含独立和共同编排。单步和待确认仍留在分母内。
+
+| Pipeline 独立 | 共同编排 | Agent 编排 | 单步 | 待确认 |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 0 | 0 | 1 | 1 |
+
+Agent 回调  已定位 1  ·  未见 3  ·  待确认 0
+
+展开后内置能力占比 55.6%  ·  有证据 3/4  ·  部分信息缺失 0
+
+编排可判定 3/4  ·  注册匹配 1/1  ·  动态调用点解析 1/1
+
+按任务去重，调用子任务 1 个，单独识别 0 个，单独动作 0 个。同一任务可有多种调用。未见表示在已分析范围内未发现业务回调。
+
+### 任务明细与回调
+
+| 任务 | 编排 | 业务回调 | 新增节点 | 内置 / 外部 / 直接 | 内置占比 | 未决项 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 领取奖励 | Pipeline 独立 | 未见 | 0 | 3 / 0 / 0 | 100.0% | 0 |
+| 导出识别结果 | Pipeline 独立 | 已定位 | 2 | 2 / 1 / 0 | 66.7% | 0 |
+| 调用脚本 | 单步 | 未见 | 0 | 0 / 1 / 0 | 0.0% | 0 |
+| 预留入口 | 待确认 | 未见 | 0 | 0 / 0 / 0 | — | 0 |
+
+新增节点只统计相对于同一默认配置多找到的资源节点。内置占比按已发现的能力计算，未决项可能影响结果。
+
+<details><summary>逐项查看编排证据、回调和未决项</summary>
+
+#### 领取奖励 · ClaimStart
+
+- Pipeline 跳转样例　ClaimStart → ClaimReward、AlreadyClaimed
+
+#### 导出识别结果 · FindRecord
+
+- Pipeline 跳转样例　FindRecord → Forward　/　CheckExport → RunScript
+- Forward → FollowUp → 子任务 CheckExport（条件路径） · agent/bridge.py L13
+
+#### 调用脚本 · RunScript
+
+- 入口 RunScript，只定位到一个操作步骤。
+
+#### 预留入口 · Placeholder
+
+- 尚无足够的有效操作或编排证据。
+
+</details>
+
+### 仅按资源与默认选项统计
+
+**资源图任务平均内置占比 50.0%**　可判定 3/4　|　**Pipeline 源码占比 59.1%**
 
 当前组合为 Base / ADB，共选入 4 / 4 个任务。静态分析读取了 1 份 Pipeline。源码体积统计覆盖所有纳入目录。
 
@@ -10,11 +60,11 @@
 
 每个可判定任务按内置节点数 ÷（内置节点数 + 外部节点数）计算，再对任务取等权平均。纯跳转不计，同一节点可各计一次。待确认任务不进入平均值。
 
-跨任务按名称去重后，7 个节点中有 6 个静态可达。内置 3 个，外部 1 个，其中 0 个兼有两者。
+跨任务按名称去重后，9 个节点中有 7 个静态可达。内置 3 个，外部 2 个，其中 0 个兼有两者。
 
-> 1 个任务证据不足或引用不完整，参见任务明细。
+> 1 个任务在资源图中证据不足或引用不完整，参见资源图明细。
 
-### 任务明细
+### 资源图明细
 
 | 任务 | 判定 | 内置占比 | 内置 | 外部 | 分支节点 | 可达 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -27,10 +77,10 @@
 
 | 类别 | 字节数 |
 | --- | ---: |
-| Pipeline | 633 |
-| Python | 152 |
+| Pipeline | 854 |
+| Python | 590 |
 
-共 1 份 Pipeline 和 1 份 Agent 源文件。包含生成文件、注释与空白。
+共 1 份 Pipeline 和 2 份 Agent 源文件。包含生成文件、注释与空白。
 
 <details><summary>查看入口、证据样例和未解析引用</summary>
 
@@ -38,7 +88,7 @@
   - 内置　AlreadyClaimed　resource/base/pipeline/tasks.json
 - **导出识别结果** → FindRecord（tasks/daily.json）
   - 内置　FindRecord　resource/base/pipeline/tasks.json
-  - 外部　RunScript　resource/base/pipeline/tasks.json
+  - 外部　Forward　resource/base/pipeline/tasks.json
 - **调用脚本** → RunScript（tasks/daily.json）
   - 外部　RunScript　resource/base/pipeline/tasks.json
 - **预留入口** → Placeholder（tasks/daily.json）
@@ -46,4 +96,4 @@
 
 </details>
 
-仅反映静态可达关系。未展开选项、运行时改图和外部实现，不能据此推断运行耗时、开发工作量或项目质量。
+仅反映静态可达关系。仅展开可静态解析的默认配置和 Agent 调用，不能据此推断运行耗时、开发工作量或项目质量。

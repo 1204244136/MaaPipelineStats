@@ -3,7 +3,13 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
 import { parse, printParseErrorCode } from 'jsonc-parser';
 import { analyzeGraph, applyOverride } from './graph.js';
+import { resolveTasks, mergeDefaults, applyDefaults } from './profiles.js';
 import { measureSources } from './sources.js';
+import { parseFiles } from './parser.js';
+import { createGoIndex } from './go.js';
+import { createCppIndex } from './cpp.js';
+import { createScriptIndex } from './scripts.js';
+import { analyzeAgentBridge } from './agent-bridge.js';
 
 const interfaces = ['interface.json', 'interface.jsonc', 'assets/interface.json', 'assets/interface.jsonc'];
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -56,10 +62,7 @@ function inventory(root) {
     function walk(dir) {
       for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
         const path = posix.join(dir, entry.name);
-        if (
-          entry.isDirectory() &&
-          !/^(\..*|node_modules|venv|__pycache__)$/i.test(entry.name)
-        ) {
+        if (entry.isDirectory() && !/^(\..*|node_modules|venv|__pycache__)$/i.test(entry.name)) {
           walk(path);
         } else if (entry.isFile()) {
           files.push({ path, bytes: lstatSync(join(root, path)).size });
@@ -114,12 +117,21 @@ function pipelineDirs(paths, dir) {
   return paths.map((path) => posix.join(relative(dir, path), 'pipeline'));
 }
 
-function loadNodes(files, roots, read) {
+function loadNodes(files, roots, read, names) {
   const nodes = Object.create(null);
   const definitions = new Map();
   let loadedFiles = 0;
+  let defaults = {};
+  const defaultFiles = [];
   for (const root of roots) {
     const seen = new Set();
+    for (const ext of ['json', 'jsonc']) {
+      const path = posix.join(posix.dirname(root), 'default_pipeline.' + ext);
+      if (names.has(path)) {
+        defaults = mergeDefaults(defaults, read(path));
+        defaultFiles.push(path);
+      }
+    }
     for (const path of files) {
       if (root !== '.' && !path.startsWith(root + '/')) continue;
       loadedFiles++;
@@ -128,16 +140,18 @@ function loadNodes(files, roots, read) {
         if (!isObject(node)) throw new Error('Invalid node ' + name + ' in ' + path);
         if (seen.has(name)) throw new Error('Duplicate node in one resource layer: ' + name + ' in ' + path);
         seen.add(name);
-        nodes[name] = applyOverride(nodes[name], node);
+        nodes[name] = Object.hasOwn(nodes, name)
+          ? applyOverride(nodes[name], node)
+          : applyDefaults(node, defaults);
         if (!definitions.has(name)) definitions.set(name, []);
         definitions.get(name).push(path);
       }
     }
   }
-  return { nodes, definitions, loadedFiles };
+  return { nodes, definitions, loadedFiles, defaultFiles };
 }
 
-export function inspectProject(project = '.', options = {}) {
+function prepareProject(project = '.', options = {}) {
   const root = realpathSync(project);
   const { files, tracked } = inventory(root);
   const names = new Set(files.map((file) => file.path));
@@ -173,24 +187,23 @@ export function inspectProject(project = '.', options = {}) {
     if (discovered.length > 1)
       warnings.push('没有资源加载顺序，仅分析首个目录。可按顺序指定 --pipeline-root。');
   }
-  const { nodes, definitions, loadedFiles } = loadNodes(sources.pipelineFiles, layers, read);
-  const entries = [];
-  const seenTasks = new Set();
-  const fragments = interfacePath ? [interfacePath, ...list(pi.import).map((p) => relative(dir, p))] : [];
-  let totalTasks = 0;
-  for (const path of fragments) {
-    const fragment = path === interfacePath ? pi : read(path);
-    for (const task of list(fragment.task)) {
-      if (!isObject(task) || typeof task.entry !== 'string' || !task.entry)
-        throw new Error('Invalid task entry in ' + path);
-      totalTasks++;
-      if (!permits(task.resource, resource.name) || !permits(task.controller, controller.name)) continue;
-      const name = String(task.name || task.entry);
-      if (seenTasks.has(name)) throw new Error('Duplicate task name: ' + name);
-      seenTasks.add(name);
-      entries.push({ name, entry: task.entry, override: task.pipeline_override, path });
-    }
-  }
+  const { nodes, definitions, loadedFiles, defaultFiles } = loadNodes(
+    sources.pipelineFiles,
+    layers,
+    read,
+    names,
+  );
+  const fragments = interfacePath
+    ? [
+        { path: interfacePath, data: pi },
+        ...list(pi.import).map((item) => {
+          const path = relative(dir, item);
+          return { path, data: read(path) };
+        }),
+      ]
+    : [];
+  const resolved = resolveTasks({ pi, fragments, resource, controller, nodes, warnings });
+  const entries = resolved.entries;
   const graph = analyzeGraph(nodes, entries);
   const kinds = { builtin: 0, mixed: 0, delegated: 0, unknown: 0 };
   for (const [index, task] of graph.tasks.entries()) {
@@ -199,12 +212,7 @@ export function inspectProject(project = '.', options = {}) {
     const entry = entries[index];
     task.file = entry.path;
     const locations = (name) =>
-      name
-        ? [
-            ...(definitions.get(name) || []),
-            ...(Object.hasOwn(entry.override ?? {}, name) ? [entry.path] : []),
-          ]
-        : [];
+      name ? [...(definitions.get(name) || []), ...(entry.overrideSources[name] ?? [])] : [];
     task.builtinFiles = locations(task.builtinExample);
     task.customFiles = locations(task.customExample);
   }
@@ -215,15 +223,15 @@ export function inspectProject(project = '.', options = {}) {
     : null;
   if (!loadedFiles) warnings.push('选定资源未找到 Pipeline 文件，请检查构建步骤、资源目录与排除规则。');
   if (!entries.length) warnings.push('未找到可用任务入口，无法评估可达节点。');
-  if (kinds.unknown) warnings.push(kinds.unknown + ' 个任务证据不足或引用不完整，参见任务明细。');
+  if (kinds.unknown) warnings.push(kinds.unknown + ' 个任务在资源图中证据不足或引用不完整，参见资源图明细。');
   if (!sources.agentFiles.length && (list(pi.agent).length || graph.customNodeCount > 0)) {
     sources.pipelineShare = null;
     warnings.push(
       '检测到 Agent 声明或外部调用，但未定位到 Agent 源码。请检查 --agent-root，源码占比暂不显示。',
     );
   }
-  return {
-    schemaVersion: 1,
+  const report = {
+    schemaVersion: 2,
     project: String(pi.name || basename(root)),
     profile: {
       interface: interfacePath ?? null,
@@ -231,7 +239,8 @@ export function inspectProject(project = '.', options = {}) {
       controller: controller.name ?? null,
       layers,
       loadedFiles,
-      totalTasks,
+      defaultFiles,
+      totalTasks: resolved.totalTasks,
       inventory: tracked ? 'git' : 'directory',
     },
     sources,
@@ -241,4 +250,61 @@ export function inspectProject(project = '.', options = {}) {
     builtinShare,
     warnings,
   };
+  return { report, root, nodes, entries, definitions, controller };
+}
+export function inspectProject(project, options) {
+  return prepareProject(project, options).report;
+}
+
+// Keep the synchronous inventory/profile API available to library callers that
+// only need Pipeline structure. The CLI and Action use this richer async path.
+export async function inspectProjectWithAgents(project = '.', options = {}) {
+  const { report, root, nodes, entries, definitions, controller } = prepareProject(project, options);
+  function* agentFiles() {
+    for (const path of report.sources.agentFiles) {
+      yield { path, source: readFileSync(join(root, path), 'utf8') };
+    }
+  }
+  const host = /^Win32/i.test(controller.type)
+    ? 'windows'
+    : /^MacOS/i.test(controller.type)
+      ? 'darwin'
+      : /^Linux/i.test(controller.type)
+        ? 'linux'
+        : null;
+  const go = createGoIndex(host);
+  report.profile.agentHost = host;
+  const cpp = createCppIndex();
+  const scripts = createScriptIndex();
+  const parseDiagnostics = await parseFiles(agentFiles(), (hit) => {
+    if (hit.language === 'go') go.visit(hit);
+    else if (hit.language === 'cpp') cpp.visit(hit);
+    else scripts.visit(hit);
+  });
+  const registrations = [...go.finish(), ...cpp.finish(), ...scripts.finish()];
+
+  report.agentBridge = analyzeAgentBridge({
+    nodes,
+    entries,
+    registrations,
+    definitions,
+    baseGraph: report.graph,
+  });
+  report.agentBridge.parse = parseDiagnostics;
+  if (
+    parseDiagnostics.partial.length ||
+    parseDiagnostics.unsupported.length ||
+    parseDiagnostics.skipped.length
+  ) {
+    report.warnings.push(
+      'Agent 语法树含错误的文件 ' +
+        parseDiagnostics.partial.length +
+        ' 份，语言未支持 ' +
+        parseDiagnostics.unsupported.length +
+        ' 份，跳过 ' +
+        parseDiagnostics.skipped.length +
+        ' 份。详见 agentBridge.parse。',
+    );
+  }
+  return report;
 }

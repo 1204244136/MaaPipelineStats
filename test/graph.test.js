@@ -39,6 +39,7 @@ test('pure dispatch, external handoff and useful built-in work are distinct', ()
     name: 'Verify',
     entry: 'Verify',
     kind: 'mixed',
+    reachableNames: ['Verify', 'Adb'],
     reachable: 2,
     builtin: 1,
     custom: 1,

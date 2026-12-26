@@ -3,7 +3,13 @@
   "ClaimStart": { "next": ["ClaimReward", "AlreadyClaimed"] },
   "ClaimReward": { "recognition": "OCR", "expected": ["领取"], "action": "Click" },
   "AlreadyClaimed": { "recognition": "OCR", "expected": ["已领取"] },
-  "FindRecord": { "recognition": "OCR", "expected": ["记录"], "next": ["RunScript"] },
+  "FindRecord": { "recognition": "OCR", "expected": ["记录"], "next": ["Forward"] },
+  "Forward": {
+    "action": "Custom",
+    "custom_action": "FollowUp",
+    "custom_action_param": { "steps": ["CheckExport"] }
+  },
+  "CheckExport": { "recognition": "OCR", "expected": ["完成"], "next": ["RunScript"] },
   "RunScript": {
     "action": "Command",
     "exec": "python",

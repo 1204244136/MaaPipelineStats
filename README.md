@@ -1,6 +1,6 @@
 # MaaPipelineStats
 
-从 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 的任务入口出发，查看哪些步骤使用框架内置能力，哪些交给了 Agent 或外部命令。可在本地运行，也可以作为 GitHub Action 生成报告。
+从 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 的任务入口出发，沿 Pipeline 和 Agent 的双向调用追踪流程由谁编排，并展示识别、动作及源码构成。支持本地 CLI 和离线打包的 GitHub Action。
 
 [![示例报告](examples/report/summary.svg)](examples/report/report.md)
 
@@ -22,27 +22,45 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 | --- | --- |
 | `report.md` | 逐任务查看入口、分支、判定、节点样例与未解析引用 |
 | `report.json` | 查看完整文件清单、资源层顺序、任务证据及原始计数 |
-| `summary.svg` | 在 README 中展示两项指标与任务分布 |
-| `badge.svg` | 展示任务平均内置占比和可判定数，例如 ![示例徽章](examples/report/badge.svg) |
+| `summary.svg` | 展示独立编排率、参与编排率、任务分布和分析限制 |
+| `badge.svg` | 展示 Pipeline 参与编排率和编排可判定数，例如 ![示例徽章](examples/report/badge.svg) |
 
 ## 怎么看结果
 
-先看**任务构成**。若入口直接把工作交给 Python、Go 或其他 Agent，只有 `Custom`、`Command` 或 `Shell` 执行证据，这个任务会归为「仅外部」。同样使用 Python 的项目，如果由 Pipeline 负责识别、操作和分支，只在局部使用自定义组件，报告会列出两类证据和分支数。
+先看 **Pipeline 独立编排率** 和 **Pipeline 参与编排率**，再看可判定数、未决项和具体调用。两项比率的分母都是当前资源包、控制器选中的全部 PI 任务。每个任务一票。没有选中任务时显示破折号。
 
-| 判定 | 任务入口静态可达的内容 |
+| 编排分类 | 证据 |
 | --- | --- |
-| 仅内置 | 有 OCR、模板匹配、点击、滑动等内置识别或动作，未发现外部执行 |
-| 混合 | 同时发现内置和外部执行 |
-| 仅外部 | 只有外部执行证据，仍可能存在 Pipeline 分支和跳转 |
-| 待确认 | 存在未解析引用、未知类型，或只有空操作与流程控制 |
+| Pipeline 独立 | 找到资源中的流程控制，未发现 Agent 控制证据，且没有未决项 |
+| 共同编排 | 两侧均有控制证据。若部分路径仍有疑问，同时标记信息缺失 |
+| Agent 编排 | 只找到代码中的流程控制，且没有未决项 |
+| 单步 | 有可识别的操作，没有足够证据说明存在多步编排 |
+| 待确认 | 既没有有效操作，也没有控制证据，或未决项会影响单侧归类 |
 
-### 任务平均内置占比
+- **独立编排率**等于 Pipeline 独立任务数除以总任务数。**参与编排率**把共同编排的任务也计入分子。单步、待确认均留在分母中。
+- Pipeline 控制证据包括连接有效步骤的声明式顺序、分支、循环，以及可追溯到参数的多步转发或候选列表。只经过空跳转到一次操作不增加控制证据。
+- Agent 控制证据包括循环、条件选择、多个执行调用点、改写后继或锚点等。沿可达路径采集证据，公共辅助函数也可能使多个任务归入共同编排。一个复杂的外部实现如果只有一个可见边界，仍可能归为单步。
+- **业务回调**单独记录。能定位到资源中的子任务、识别、动作或经临时入口转回资源的候选时，记为已定位。只改图、读配置、调用控制器、发送通知都不算回到业务节点。未见表示在分析范围内没有找到。存在未决项且没有正向证据时显示待确认。
+- 例如示例中的 `FindRecord → Forward → FollowUp → CheckExport → RunScript`。Python 读取参数并转发给 `run_task`。这条路径由资源配置顺序，Python 转发本身不额外获得编排权。只调用一次 `run_recognition` 也不会沿该节点的动作和后继继续走。
 
-对单个任务，令 **B** 为具备内置识别或动作的可达节点数，**E** 为具备外部识别或动作的可达节点数。任务内按节点名去重，分别统计两类证据。一个节点如果用 Custom 识别再 Click，就给 B 和 E 各加 1。纯跳转、DirectHit、DoNothing、StopTask 不增加任一项。
+### 展开后的内置能力占比
 
-每个可判定任务先算 `B / (B + E)`，再对这些比例取算术平均。待确认任务单独列出，完全无法判定时显示破折号。可判定数始终和结果一起展示。
+每项任务计算 `B / (B + C + D)`，再对分母非零的任务等权平均。B 是资源中实际发现的内置识别与动作，C 是非透明 Custom 或外部命令，D 是代码直接执行的能力。B 和 C 按节点名与识别或动作分别去重，组合识别中的同类能力合计一次。D 按源码调用点与操作类型去重，临时节点内的操作按节点名与操作类型去重。转发、通知和空操作不增加内置能力。该比例反映已解析部分。部分信息缺失的任务仍可能有可统计的能力。
 
-例如，一个任务有 150 个内置节点，另一个只有 1 个调用脚本的节点。两者等权得到 **50%**。直接合并节点会得到 99.3%，掩盖第二个任务完全委托给脚本的事实。示例项目还包含一个混合任务和一个预留入口，结果是 `(100% + 50% + 0%) / 3 = 50%`，可判定 3/4。
+报告还保留**仅资源图**对照。此图加载同一份默认配置，但不跨越 Agent。它按节点分别计内置和外部证据，取可判定任务的平均值。示例中三项比例分别为 100%、50%、0%，预留入口待确认，因此资源图为 50%。两种比例的统计单位不同，不应把差值全部归因于回调。
+
+### 证据与覆盖率
+
+`report.json` 采用版本 2。资源图保存在 `graph`，跨语言结果保存在 `agentBridge`。每个任务的 `relationships` 列出节点、来源文件、注册位置和调用点。每条调用的 `op`、`origin`、`conditional`、`status`、`targetFile` 区分操作、参数来源、条件路径、解析状态和目标资源。临时入口同时列出 `candidates` 与当前可达的 `accepted`。新增节点数等于展开后的可达资源节点名集合减去相同任务资源图的可达集合大小。
+
+| 覆盖项 | 计算方法 |
+| --- | --- |
+| 编排可判定 | 已归入前四类的任务数 / 选中任务数 |
+| 注册匹配 | 唯一匹配到实现的可达 Custom 数 / 可达 Custom 总数，按类型与名称去重 |
+| 动态调用点解析 | 所有已见上下文都能解析的动态调用点 / 发现的动态调用点，按文件、行号和调用类型去重 |
+| 部分信息缺失 | 存在配置或调用未决项的任务数，可与共同编排重叠 |
+
+动态调用点覆盖只衡量分析器已发现的非字面量调用。没有适用样本的比例显示破折号。解析器未覆盖的语法、间接调用和代码路径仍可能漏报。
 
 ### Pipeline 源码占比
 
@@ -63,7 +81,7 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 
 输入路径相对于被测项目根目录。Git 工作树读取已跟踪路径的当前文件内容，包含未提交编辑。普通目录递归读取常规文件。不会跟随软链接或自动检出子模块。
 
-默认发现 `agent/`、`agents/`、`assets/agent/` 等目录，以及带有相应项目标记的根级 Go、Python、Rust 布局。支持 Go、Python、C/C++、C#、JS/TS、Rust、Java、Kotlin、Lua、Swift、Dart 等源码。检测规则见 [sources.js](src/sources.js)。特殊布局请核对 JSON 的 `sources.agentFiles` 和 `sources.pipelineFiles`。
+默认发现 `agent/`、`agents/`、`assets/agent/` 等目录，以及带有相应项目标记的根级 Go、Python、Rust 布局。源码体积覆盖 Go、Python、C/C++、C#、JS/TS、Rust、Java、Kotlin、Lua、Swift、Dart 等语言。语法树分析覆盖 Go、Python、C/C++、JavaScript 和 TypeScript（含 TSX）。检测规则见 [sources.js](src/sources.js)。特殊布局请核对 JSON 的 `sources.agentFiles` 和 `sources.pipelineFiles`。
 
 ```sh
 node bin/cli.js ../project --resource Base --controller ADB --agent-root backend --agent-root extensions --exclude backend/generated
@@ -96,7 +114,7 @@ jobs:
           path: maa-stats/
 ```
 
-Action 已打包依赖，自动写入 Job Summary。可选输入 `interface`、`resource`、`controller` 与 CLI 一致。`agent-roots`、`pipeline-roots` 和 `exclude` 每行写一个路径。输出 `builtin-percent`、`pipeline-percent` 是不带百分号的 0–100 数值，不可用时为空。另有 `task-count`、`assessed-count` 和 `delegated-count`。
+Action 已打包依赖，自动写入 Job Summary。可选输入 `interface`、`resource`、`controller` 与 CLI 一致。`agent-roots`、`pipeline-roots` 和 `exclude` 每行写一个路径。输出 `independent-percent`、`participation-percent`、`expanded-builtin-percent`、`registration-percent`、`dynamic-percent` 为 0–100 数值，无分母时为空。计数包括 `callback-count`、`unknown-count` 和 `partial-count`。保留资源图的 `builtin-percent`、`task-count`、`assessed-count`、`delegated-count` 和源码的 `pipeline-percent`。
 
 默认流程只生成报告，不提交或发布文件。要嵌入 README，可将所选 SVG 保存到被测仓库中的文档目录，再用相对路径引用。
 
@@ -105,7 +123,10 @@ Action 已打包依赖，自动写入 Job Summary。可选输入 `interface`、`
 - 按 [PI V2](https://github.com/MaaXYZ/MaaFramework/blob/main/docs/en_us/3.3-ProjectInterfaceV2.md) 读取主文件和 `import` 下的任务。按资源与控制器筛选，依次应用资源层、控制器附加层及任务自身的 `pipeline_override`。不把 preset、pretask 或选项枚举项当作任务。
 - 按 [Pipeline 协议](https://github.com/MaaXYZ/MaaFramework/blob/main/docs/en_us/3.1-PipelineProtocol.md) 解析新旧格式、组合识别、命名子识别、`next`、`on_error`、`interrupt`、`JumpBack` 与锚点。每个任务独立遍历。循环去重，禁用节点、零次命中上限节点、StopTask 后继和同组无条件命中后的候选不增加执行证据。
 - 分支节点按可到达两个或更多不同执行后继的节点计数，包括错误路径。跨节点锚点取当前任务可达赋值的并集，无法复现运行时先后顺序。
-- 不展开选项及其默认值、`default_pipeline.json`、运行时改图、Custom 内部回调或 Agent 反向启动的任务。仅通过这些路径触发的能力可能被漏计。重复设置任务入口、共享公共节点或拆分节点也会影响等权结果。
+- 资源层加载各自的 `default_pipeline.json` 或 JSONC。节点首次定义时应用当时的默认值。按全局、资源、控制器、任务的顺序应用可解析的默认选项及嵌套选项，最后叠加任务覆盖。不读用户保存的设置。遇到未指定默认值的单选，只合并各候选共有的字段并标记未决。密码输入不取值。
+- 通过 Tree-sitter 分析注册点、常量、对象字段、有限集合、参数传递和部分跨函数调用。Go 按可确定的宿主平台过滤常见构建标签。未建模完整编译条件、反射、持久状态、事件回调、外部进程以及所有跨模块分派。多重注册无法区分时保留未决。没有按项目名称或组件名称定制规则。
+- 单次调用的覆盖与调用方隔离。可解析的改图影响后续路径，条件改图保留可能分支。临时节点只作路由或代码能力。对递归和组合数量设有上限，达到限制时保留诊断。单个文件超过 400 万字符会跳过语法分析。语法树局部出错的文件尽量提取可识别部分，文件清单在 `agentBridge.parse`。
+- 分析过程不启动 Agent，不连接设备，不收集运行数据。报告适合复查流程归属，不能证明路径运行过，也无法衡量工程质量、开发投入或 AI 使用情况。
 - 无 PI 时仍可统计源码体积。需要实际任务入口才能计算任务平均内置占比。损坏的 JSONC 或缺失的导入文件会中止分析，避免默默漏算。
 
 ## 开发与验证

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { inspectProject } from '../src/project.js';
+import { inspectProject, inspectProjectWithAgents } from '../src/project.js';
 import { writeReports } from '../src/output.js';
 import { chart, markdownReport } from '../src/render.js';
 
@@ -170,4 +170,46 @@ test('linked imports and linked output directories are never followed', (t) => {
   symlinkSync(external, join(dir, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => inspectProject(dir), /inventory/);
   assert.throws(() => writeReports(join(dir, 'link'), {}), /symlink/);
+});
+
+test('defaults and PI options propagate into callback parameters and do not leak to siblings', async (t) => {
+  const dir = fixture(t, {
+    'interface.json': {
+      controller: [{ name: 'Desktop', type: 'Win32' }],
+      resource: [{ name: 'Main', path: ['pack'] }],
+      task: [
+        { name: 'With', entry: 'A', option: ['Pick'] },
+        { name: 'Without', entry: 'A' },
+      ],
+      import: ['more.json'],
+    },
+    'more.json': {
+      option: {
+        Pick: {
+          type: 'select',
+          default_case: 'First',
+          cases: [{ name: 'First', pipeline_override: { A: { custom_action_param: { key: 'Target' } } } }],
+        },
+      },
+    },
+    'pack/default_pipeline.json': { Default: { pre_delay: 10 }, Custom: { custom_action: 'Forward' } },
+    'pack/pipeline/code.json': {
+      A: { action: 'Custom', custom_action_param: { key: 'Other' } },
+      Target: { action: 'Click', next: 'Other' },
+      Other: { recognition: 'OCR' },
+    },
+    'agent/bridge.py':
+      '@AgentServer.custom_action("Forward")\nclass F:\n    def run(self, ctx, arg):\n        ctx.run_task(arg.custom_action_param["key"])\n',
+    'agent/extra.rs': '// Unsupported language',
+  });
+  const r = await inspectProjectWithAgents(dir);
+  assert.deepEqual(r.profile.defaultFiles, ['pack/default_pipeline.json']);
+  assert.deepEqual(
+    r.agentBridge.tasks.map((x) => x.callbackTargets),
+    [['Target'], ['Other']],
+  );
+  assert.deepEqual(r.agentBridge.parse.unsupported, ['agent/extra.rs']);
+  assert.equal(r.agentBridge.coverage.registrations.total, 1);
+  assert.equal(r.agentBridge.tasks[0].relationships[0].sources.at(-1), 'more.json');
+  assert.ok(!JSON.stringify(r).includes('custom_action_param'));
 });

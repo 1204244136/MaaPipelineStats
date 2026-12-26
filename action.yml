@@ -23,6 +23,22 @@ inputs:
   exclude:
     description: Project-relative files or directories to exclude, one per line
 outputs:
+  independent-percent:
+    description: Tasks with Pipeline control alone as a percentage of selected tasks
+  participation-percent:
+    description: Tasks with Pipeline or shared control as a percentage of selected tasks
+  expanded-builtin-percent:
+    description: Mean share of built-in capabilities after following statically resolved callbacks
+  callback-count:
+    description: Tasks with a named business callback or a resolved injected route
+  unknown-count:
+    description: Tasks with insufficient orchestration evidence
+  partial-count:
+    description: Tasks with unresolved calls, references or profile values
+  registration-percent:
+    description: Matched unique reachable Custom names per kind, percentage or blank
+  dynamic-percent:
+    description: Fully resolved dynamic invocation sites, percentage or blank
   builtin-percent:
     description: Mean per-task built-in percentage, blank if no task can be assessed
   pipeline-percent:

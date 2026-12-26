@@ -1,3 +1,4 @@
 * text=auto eol=lf
 dist/*.cjs linguist-generated=true
 examples/report/* linguist-generated=true
+dist/wasm/*.wasm binary linguist-generated=true
