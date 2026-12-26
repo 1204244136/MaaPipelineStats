@@ -1,0 +1,41 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - uses: ./
+        id: demo
+        with:
+          project: examples/demo
+      - name: Check Action outputs and report reproducibility
+        env:
+          PERCENT: ${{ steps.demo.outputs.builtin-percent }}
+          TOTAL: ${{ steps.demo.outputs.task-count }}
+          ASSESSED: ${{ steps.demo.outputs.assessed-count }}
+          DELEGATED: ${{ steps.demo.outputs.delegated-count }}
+        run: |
+          test "$PERCENT" = "50.00"
+          test "$TOTAL/$ASSESSED/$DELEGATED" = "4/3/1"
+          diff -ru examples/report maa-stats
+      - uses: actions/upload-artifact@v7
+        with:
+          name: demo-report
+          path: maa-stats/
+          retention-days: 7

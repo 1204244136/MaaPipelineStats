@@ -1,0 +1,14 @@
+{
+  // Static examples only. Nothing here is executed by the analyzer.
+  "ClaimStart": { "next": ["ClaimReward", "AlreadyClaimed"] },
+  "ClaimReward": { "recognition": "OCR", "expected": ["领取"], "action": "Click" },
+  "AlreadyClaimed": { "recognition": "OCR", "expected": ["已领取"] },
+  "FindRecord": { "recognition": "OCR", "expected": ["记录"], "next": ["RunScript"] },
+  "RunScript": {
+    "action": "Command",
+    "exec": "python",
+    "args": ["{RESOURCE_DIR}/../../agent/export.py", "{ENTRY}"]
+  },
+  "Placeholder": { "action": "DoNothing" },
+  "Unreachable": { "recognition": "OCR", "expected": ["未被引用"] }
+}

@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "project": "MaaPipelineDemo",
+  "profile": {
+    "interface": "interface.json",
+    "resource": "Base",
+    "controller": "ADB",
+    "layers": [
+      "resource/base/pipeline"
+    ],
+    "loadedFiles": 1,
+    "totalTasks": 4,
+    "inventory": "git"
+  },
+  "sources": {
+    "pipelineBytes": 633,
+    "agentBytes": 152,
+    "pipelineShare": 0.8063694267515924,
+    "languages": {
+      "Python": 152
+    },
+    "pipelineFiles": [
+      "resource/base/pipeline/tasks.json"
+    ],
+    "agentFiles": [
+      "agent/export.py"
+    ]
+  },
+  "graph": {
+    "nodeCount": 7,
+    "customNodeCount": 1,
+    "reachableNodeCount": 6,
+    "reachableBuiltinCount": 3,
+    "reachableCustomCount": 1,
+    "reachableBothCount": 0,
+    "tasks": [
+      {
+        "name": "领取奖励",
+        "entry": "ClaimStart",
+        "kind": "builtin",
+        "reachable": 3,
+        "builtin": 2,
+        "custom": 0,
+        "branches": 1,
+        "missing": [],
+        "builtinExample": "AlreadyClaimed",
+        "customExample": null,
+        "builtinShare": 1,
+        "file": "tasks/daily.json",
+        "builtinFiles": [
+          "resource/base/pipeline/tasks.json"
+        ],
+        "customFiles": []
+      },
+      {
+        "name": "导出识别结果",
+        "entry": "FindRecord",
+        "kind": "mixed",
+        "reachable": 2,
+        "builtin": 1,
+        "custom": 1,
+        "branches": 0,
+        "missing": [],
+        "builtinExample": "FindRecord",
+        "customExample": "RunScript",
+        "builtinShare": 0.5,
+        "file": "tasks/daily.json",
+        "builtinFiles": [
+          "resource/base/pipeline/tasks.json"
+        ],
+        "customFiles": [
+          "resource/base/pipeline/tasks.json"
+        ]
+      },
+      {
+        "name": "调用脚本",
+        "entry": "RunScript",
+        "kind": "delegated",
+        "reachable": 1,
+        "builtin": 0,
+        "custom": 1,
+        "branches": 0,
+        "missing": [],
+        "builtinExample": null,
+        "customExample": "RunScript",
+        "builtinShare": 0,
+        "file": "tasks/daily.json",
+        "builtinFiles": [],
+        "customFiles": [
+          "resource/base/pipeline/tasks.json"
+        ]
+      },
+      {
+        "name": "预留入口",
+        "entry": "Placeholder",
+        "kind": "unknown",
+        "reachable": 1,
+        "builtin": 0,
+        "custom": 0,
+        "branches": 0,
+        "missing": [],
+        "builtinExample": null,
+        "customExample": null,
+        "builtinShare": null,
+        "file": "tasks/daily.json",
+        "builtinFiles": [],
+        "customFiles": []
+      }
+    ]
+  },
+  "kinds": {
+    "builtin": 1,
+    "mixed": 1,
+    "delegated": 1,
+    "unknown": 1
+  },
+  "assessed": 3,
+  "builtinShare": 0.5,
+  "warnings": [
+    "1 个任务证据不足或引用不完整，参见任务明细。"
+  ]
+}

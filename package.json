@@ -1,0 +1,25 @@
+{
+  "name": "maa-pipeline-stats",
+  "version": "0.1.0",
+  "description": "Inspect static task execution paths and source composition in MaaFramework projects.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "maa-pipeline-stats": "./bin/cli.js"
+  },
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.js",
+    "demo": "node bin/cli.js examples/demo --out examples/report",
+    "check": "npm test && npm run build && npm run demo && git diff --exit-code -- dist examples/report"
+  },
+  "dependencies": {
+    "jsonc-parser": "3.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

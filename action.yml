@@ -1,0 +1,38 @@
+name: MaaPipelineStats
+description: Measure built-in Pipeline operations, external delegation and source composition in MaaFramework projects.
+branding:
+  icon: git-branch
+  color: green
+inputs:
+  project:
+    description: Project directory relative to the workspace
+    default: '.'
+  report-dir:
+    description: Output directory relative to the workspace
+    default: maa-stats
+  interface:
+    description: Project-relative PI file
+  resource:
+    description: Resource name
+  controller:
+    description: Controller name
+  agent-roots:
+    description: Agent source directories, one per line, replacing auto-discovery
+  pipeline-roots:
+    description: Pipeline directories, one per line, in resource load order
+  exclude:
+    description: Project-relative files or directories to exclude, one per line
+outputs:
+  builtin-percent:
+    description: Mean per-task built-in percentage, blank if no task can be assessed
+  pipeline-percent:
+    description: Pipeline source percentage, blank if unavailable
+  task-count:
+    description: Task count for the selected profile
+  assessed-count:
+    description: Task count included in the mean
+  delegated-count:
+    description: Tasks with external execution evidence only
+runs:
+  using: node24
+  main: dist/index.cjs
