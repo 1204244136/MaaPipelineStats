@@ -1,17 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="335" viewBox="0 0 760 335" role="img" aria-labelledby="title desc">
-<title id="title">MaaPipelineDemo · MaaPipelineStats</title><desc id="desc">MaaPipelineDemo  ·  Base / ADB 主要由 Pipeline 实现 25.0%（1/4） · 将待确认全部计入时上限 50.0% · 主要由 Agent 实现 50.0% 纯 Pipeline 1  ·  Pipeline 主导 0  ·  混合实现 0  ·  Agent 主导 0  ·  纯 Agent 2  ·  待确认 1 Agent 调回 Pipeline 的任务 1/4  ·  未见 3  ·  未能确认 0 只见内置操作 1  ·  内置和外部都有 1  ·  只见外部操作 1  ·  证据不足 1 识别和动作中使用内置能力的比例 55.6%（按 3 个任务等权平均） 注册匹配 1/1  ·  动态调用点解析 1/1  ·  改图参数解析 —  ·  信息不全 0 个任务 资源图任务平均内置占比  50.0%  ·  可判定 3/4 仅内置 1  ·  混合 1  ·  仅外部 1  ·  待确认 1 可达节点  7/9  ·  内置 3  ·  外部 2  ·  两者兼有 0 Pipeline 源码占比  59.1%  ·  Pipeline 854 B  ·  Agent 590 B 提示  1 个任务在资源图中证据不足或引用不完整，参见资源图明细。 </desc>
-<style>text{font-family:Inter,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#142d41}.label{font-size:15px;font-weight:600}.small{font-size:13px;fill:#52687b}.value{font-size:43px;font-weight:700;letter-spacing:-1px}</style>
-<rect x=".5" y=".5" width="759" height="334" rx="16" fill="#fff" stroke="#d3dfe7"/>
-<path d="M33 34H48L56 26M48 34L56 42" fill="none" stroke="#087e72" stroke-width="3"/><g fill="#087e72"><circle cx="33" cy="34" r="4"/><circle cx="56" cy="26" r="4"/><circle cx="56" cy="42" r="4"/></g><text x="73" y="41" font-size="21" font-weight="700">MaaPipelineDemo</text>
-<text x="728" y="39" text-anchor="end" class="small">Base / ADB</text>
-<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/><text x="32" y="97" class="label">主要由 Pipeline 实现</text><text x="32" y="146" class="value" style="fill:#087e72">25.0%</text>
-<text x="32" y="174" class="small">1/4 个任务 · 含待确认上限 50.0%</text><text x="410" y="97" class="label">主要由 Agent 实现</text><text x="410" y="146" class="value">50.0%</text>
-<text x="410" y="174" class="small">2/4 个任务 · 混合实现 0 个</text><text x="32" y="220" class="label">主流程分布</text><text x="728" y="220" class="small" text-anchor="end">内置操作平均占比 55.6% · 源码占比 59.1% · 部分信息缺失 0 个任务</text><rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>
-<rect x="32" y="236" width="174" height="12" fill="#007267"/><circle cx="37" cy="273" r="5" fill="#007267"/><text x="51" y="278" class="label">纯 P　1</text>
-<rect x="206" y="236" width="0" height="12" fill="#389c79"/><circle cx="154" cy="273" r="5" fill="#389c79"/><text x="168" y="278" class="label">P 主导　0</text>
-<rect x="206" y="236" width="0" height="12" fill="#4869b6"/><circle cx="271" cy="273" r="5" fill="#4869b6"/><text x="285" y="278" class="label">混合　0</text>
-<rect x="206" y="236" width="0" height="12" fill="#bd611e"/><circle cx="388" cy="273" r="5" fill="#bd611e"/><text x="402" y="278" class="label">A 主导　0</text>
-<rect x="206" y="236" width="348" height="12" fill="#973e44"/><circle cx="505" cy="273" r="5" fill="#973e44"/><text x="519" y="278" class="label">纯 A　2</text>
-<rect x="554" y="236" width="174" height="12" fill="#8496a5"/><circle cx="622" cy="273" r="5" fill="#8496a5"/><text x="636" y="278" class="label">待确认　1</text>
-<text x="32" y="314" class="small">MaaPipelineStats</text><text x="728" y="314" class="small" text-anchor="end">P = Pipeline · A = Agent · 静态分析</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="310" viewBox="0 0 760 310" role="img" aria-labelledby="title desc">
+<title id="title">MaaPipelineDemo · MaaPipelineStats</title><desc id="desc">MaaPipelineDemo  ·  全部兼容组合 · 3 组 按 PI 任务去重，共 4 项。 主要由 Pipeline 实现 25.0%（1/4） · 将待确认全部计入时上限 50.0% · 主要由 Agent 实现 50.0% 纯 Pipeline 1  ·  Pipeline 主导 0  ·  混合实现 0  ·  Agent 主导 0  ·  纯 Agent 2  ·  待确认 1 Agent 调回 Pipeline 的任务 1/4  ·  未见 3  ·  未能确认 0 只见内置操作 1  ·  内置和外部都有 1  ·  只见外部操作 1  ·  证据不足 1 识别和动作中使用内置能力的比例 55.6%（按 3 个任务等权平均） 注册匹配 1/1  ·  动态调用点解析 1/1  ·  改图参数解析 — 资源图任务平均内置占比  50.0%  ·  可判定 3/4 仅内置 1  ·  混合 1  ·  仅外部 1  ·  待确认 1 可达节点  7/9  ·  内置 3  ·  外部 2  ·  两者兼有 0 Pipeline 源码占比  59.1%  ·  Pipeline 854 B  ·  Agent 590 B 提示  1 个任务在资源图中证据不足或引用不完整，参见资源图明细。 Agent 源码语言　Python</desc>
+<style>text{font-family:Inter,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#142d41}.label{font-size:15px;font-weight:600}.small{font-size:13px;fill:#52687b}.value{font-size:43px;font-weight:700;letter-spacing:-1px}.tag{fill:white;font-size:13px;font-weight:500;text-anchor:middle}.count{font-weight:700}.technology text{font:400 11px Verdana,Geneva,"DejaVu Sans",sans-serif;text-anchor:middle;text-rendering:geometricPrecision}</style>
+<defs><linearGradient id="badge-shade" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient></defs><rect x=".5" y=".5" width="759" height="309" rx="16" fill="#fff" stroke="#d3dfe7"/>
+<text x="32" y="41" font-size="21" font-weight="700">MaaPipelineDemo</text>
+<text x="728" y="40" text-anchor="end" font-size="17" font-weight="600" style="fill:#52687b">MaaPipelineStats</text>
+<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/><g transform="translate(0 0)"><text x="32" y="97" class="label">主要由 Pipeline 实现</text><g transform="translate(186 80)"><g transform="scale(1.15)" class="technology">
+<rect width="71" height="20" rx="3" fill="#876f69"/><rect width="71" height="20" rx="3" fill="url(#badge-shade)"/>
+<path transform="translate(5 3) scale(.58333333)" fill="#fff" d="M15.014 3.713a18.383 18.383 0 0 0-1.626.084c-.816.082-1.714.245-2.53.408l.57 6.368.246 1.96.654 6.857 1.55-.083 1.796-.162v-.082l-.408-4.081v-.573a19.201 19.201 0 0 0 2.04-.408 10.164 10.164 0 0 0 1.633-.816 5.257 5.257 0 0 0 1.714-2.041 6.53 6.53 0 0 0 .409-2.774 4.751 4.751 0 0 0-2.858-4.082 7.347 7.347 0 0 0-2.694-.572 18.383 18.383 0 0 0-.496-.003zm-10.775.98a18.383 18.383 0 0 0-1.626.085A14.026 14.026 0 0 0 0 5.105l.572 6.366.163 1.96.654 6.857 1.551-.082 1.795-.164-.327-4.081v-.571a19.197 19.197 0 0 0 2.041-.408 10.164 10.164 0 0 0 1.633-.817 5.257 5.257 0 0 0 1.714-2.04 5.967 5.967 0 0 0 .408-2.695A4.653 4.653 0 0 0 7.43 5.267a7.347 7.347 0 0 0-2.695-.57 18.383 18.383 0 0 0-.496-.004zM15.1 6.731a1.233 1.233 0 0 1 .085.006 3.265 3.265 0 0 1 1.468.325 2.065 2.065 0 0 1 1.062 1.633 2.596 2.596 0 0 1-.164 1.143 1.861 1.861 0 0 1-.571.817 2.449 2.449 0 0 1-1.306.572 1.78 1.78 0 0 1-.653.081l-.409-4.49a1.233 1.233 0 0 1 .488-.087zm-10.942.98a1.233 1.233 0 0 1 .17.005 3.265 3.265 0 0 1 1.47.327 2.065 2.065 0 0 1 1.06 1.633 4.947 4.947 0 0 1-.163 1.143 1.861 1.861 0 0 1-.573.816 2.449 2.449 0 0 1-1.305.57 1.78 1.78 0 0 1-.653.082l-.408-4.49a1.233 1.233 0 0 1 .402-.086zm17.801 7.27A2.04 2.04 0 1 0 24 17.023a2.04 2.04 0 0 0-2.04-2.04z"/>
+<text x="44.5" y="15" textLength="43" style="fill:#010101;fill-opacity:.3" aria-hidden="true">Pipeline</text>
+<text x="44.5" y="14" textLength="43" style="fill:#fff">Pipeline</text></g></g><text x="32" y="146" class="value" style="fill:#087e72">25.0%</text>
+<text x="32" y="174" class="small">1/4 个任务</text></g><text x="410" y="97" class="label">主要由 Agent 实现</text><g transform="translate(550 80)"><g transform="scale(1.15)" class="technology">
+<rect width="67" height="20" rx="3" fill="#3776ab"/><rect width="67" height="20" rx="3" fill="url(#badge-shade)"/>
+<path transform="translate(5 3) scale(.58333333)" fill="#fff" d="M11.858 0c-.978.005-1.913.088-2.736.234C6.7.662 6.26 1.558 6.26 3.21v2.182h5.725v.727H4.111c-1.664 0-3.121 1-3.577 2.903-.526 2.181-.549 3.542 0 5.82.407 1.694 1.379 2.902 3.043 2.902h1.969v-2.616c0-1.89 1.635-3.557 3.576-3.557h5.72c1.591 0 2.862-1.31 2.862-2.91v-5.45c0-1.553-1.309-2.718-2.863-2.977A18 18 0 0 0 11.858 0M8.762 1.755c.591 0 1.074.491 1.074 1.095 0 .601-.483 1.087-1.074 1.087A1.08 1.08 0 0 1 7.688 2.85c0-.604.48-1.095 1.074-1.095m9.656 4.364v2.543c0 1.971-1.671 3.63-3.577 3.63H9.122c-1.566 0-2.862 1.34-2.862 2.91v5.452c0 1.551 1.349 2.464 2.862 2.91 1.813.532 3.55.628 5.72 0 1.44-.418 2.862-1.258 2.862-2.91V18.47h-5.719v-.727h8.582c1.664 0 2.284-1.16 2.862-2.903.598-1.793.573-3.518 0-5.819-.41-1.656-1.196-2.903-2.862-2.903zm-3.216 13.807a1.08 1.08 0 0 1 1.074 1.088c0 .604-.48 1.094-1.074 1.094-.592 0-1.075-.49-1.075-1.094 0-.601.483-1.088 1.075-1.088"/>
+<text x="42.5" y="15" textLength="39" style="fill:#010101;fill-opacity:.3" aria-hidden="true">Python</text>
+<text x="42.5" y="14" textLength="39" style="fill:#fff">Python</text></g></g><text x="410" y="146" class="value">50.0%</text>
+<g transform="translate(0 0)"><text x="410" y="174" class="small">2/4 个任务</text><text x="32" y="220" class="label">主流程分布</text><text x="728" y="220" class="small" text-anchor="end">内置操作平均占比 55.6% · Pipeline 源码占比 59.1%</text><rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>
+<rect x="32" y="236" width="174" height="12" fill="#00675e"/>
+<rect x="206" y="236" width="0" height="12" fill="#208462"/>
+<rect x="206" y="236" width="0" height="12" fill="#4869b6"/>
+<rect x="206" y="236" width="0" height="12" fill="#b85619"/>
+<rect x="206" y="236" width="348" height="12" fill="#963e49"/>
+<rect x="554" y="236" width="174" height="12" fill="#64768a"/>
+<g transform="translate(32 262)">
+<rect width="122" height="24" rx="4" fill="#35495b"/><path fill="#00675e" d="M90 0h28q4 0 4 4v16q0 4-4 4H90Z"/>
+<text class="tag" x="45" y="16.5">纯 Pipeline</text><text class="tag count" x="106" y="16.5">1</text></g>
+<g transform="translate(162 262)">
+<rect width="135" height="24" rx="4" fill="#35495b"/><path fill="#208462" d="M103 0h28q4 0 4 4v16q0 4-4 4H103Z"/>
+<text class="tag" x="51.5" y="16.5">Pipeline 主导</text><text class="tag count" x="119" y="16.5">0</text></g>
+<g transform="translate(305 262)">
+<rect width="99" height="24" rx="4" fill="#35495b"/><path fill="#4869b6" d="M67 0h28q4 0 4 4v16q0 4-4 4H67Z"/>
+<text class="tag" x="33.5" y="16.5">混合实现</text><text class="tag count" x="83" y="16.5">0</text></g>
+<g transform="translate(412 262)">
+<rect width="114" height="24" rx="4" fill="#35495b"/><path fill="#b85619" d="M82 0h28q4 0 4 4v16q0 4-4 4H82Z"/>
+<text class="tag" x="41" y="16.5">Agent 主导</text><text class="tag count" x="98" y="16.5">0</text></g>
+<g transform="translate(534 262)">
+<rect width="101" height="24" rx="4" fill="#35495b"/><path fill="#963e49" d="M69 0h28q4 0 4 4v16q0 4-4 4H69Z"/>
+<text class="tag" x="34.5" y="16.5">纯 Agent</text><text class="tag count" x="85" y="16.5">2</text></g>
+<g transform="translate(643 262)">
+<rect width="85" height="24" rx="4" fill="#35495b"/><path fill="#64768a" d="M53 0h28q4 0 4 4v16q0 4-4 4H53Z"/>
+<text class="tag" x="26.5" y="16.5">待确认</text><text class="tag count" x="69" y="16.5">1</text></g>
+</g></svg>

@@ -1,5 +1,17 @@
 ## MaaPipelineDemo · MaaPipelineStats
 
+分析范围　全部兼容组合 · 3 组
+
+<details><summary>查看组合及任务数</summary>
+
+1. Base / ADB · 3 个任务
+2. Base / Win32 · 2 个任务
+3. Desktop / Win32 · 3 个任务
+
+各组合分别分析，共用任务只计一次。纯 Pipeline 和 Pipeline 主导合并为 Pipeline 主导，Agent 侧同理。其他主流程分歧列为待确认。
+
+</details>
+
 ### 自动化任务是怎么实现的？
 
 **主要由 Pipeline 实现 25.0%（1/4） · 将待确认全部计入时上限 50.0% · 主要由 Agent 实现 50.0%**
@@ -26,26 +38,26 @@ Agent 启动子任务的有 1 个，调用单独识别的有 0 个，调用单�
 
 | 任务 | 主流程 | Agent 调回了什么 | 新增节点 | 内置 / 外部 / 直接 | 内置占比 | 未决项 |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 领取奖励 | 纯 Pipeline | 未见 Custom 回调 | 0 | 3 / 0 / 0 | 100.0% | 0 |
-| 导出识别结果 | 纯 Agent | 子任务 · 1 个目标 | 2 | 2 / 1 / 0 | 66.7% | 0 |
-| 调用脚本 | 纯 Agent | 未见 Custom 回调 | 0 | 0 / 1 / 0 | 0.0% | 0 |
-| 预留入口 | 待确认 | 未见 Custom 回调 | 0 | 0 / 0 / 0 | — | 0 |
+| 领取奖励<br><small>全部组合</small> | 纯 Pipeline | 未见 Custom 回调 | 0 | 3 / 0 / 0 | 100.0% | 0 |
+| 导出识别结果<br><small>全部组合</small> | 纯 Agent | 子任务 · 1 个目标 | 2 | 2 / 1 / 0 | 66.7% | 0 |
+| 调用脚本<br><small>适用 1/3 组</small> | 纯 Agent | 未见 Custom 回调 | 0 | 0 / 1 / 0 | 0.0% | 0 |
+| 预留入口<br><small>适用 1/3 组</small> | 待确认 | 未见 Custom 回调 | 0 | 0 / 0 / 0 | — | 0 |
 
-新增节点只统计相对于同一默认配置多找到的资源节点。内置占比按已发现的能力计算，未决项可能影响结果。
+新增节点按任务比较展开前后的可达节点集合。各组合的能力去重后计算内置占比，未决项可能影响结果。
 
 <details><summary>全路径统计和逐任务证据</summary>
 
 沿所有可达路径，只见 Pipeline 控制且无未决项的有 2/4（50.0%），包含双方控制的共 2/4（50.0%）。公共组件可能影响多项任务。
 
 
-#### 领取奖励 · ClaimStart
+#### 领取奖励 · ClaimStart · 全部组合
 
 - 主流程　只发现资源中的内置操作。
 - 入口　ClaimStart 按配置转向 ClaimReward、AlreadyClaimed。
 - 全路径　Pipeline 独立
 - Pipeline 跳转样例　ClaimStart → ClaimReward、AlreadyClaimed
 
-#### 导出识别结果 · FindRecord
+#### 导出识别结果 · FindRecord · 全部组合
 
 - 主流程　业务执行只见外部代码。入口检查、转发和通知不计为业务步骤。 FollowUp 按参数转发。
 - Forward → FollowUp → CheckExport → 返回 FollowUp
@@ -54,14 +66,14 @@ Agent 启动子任务的有 1 个，调用单独识别的有 0 个，调用单�
 - Pipeline 跳转样例　FindRecord → Forward　/　CheckExport → RunScript
 - Forward → FollowUp → 子任务 CheckExport（条件路径） · agent/bridge.py L13
 
-#### 调用脚本 · RunScript
+#### 调用脚本 · RunScript · 组合 3
 
 - 主流程　业务执行只见外部代码。入口检查、转发和通知不计为业务步骤。
 - 入口　RunScript 只见一次识别或动作，未见多步选路。
 - 全路径　单步
 - 入口 RunScript，只定位到一个操作步骤。
 
-#### 预留入口 · Placeholder
+#### 预留入口 · Placeholder · 组合 1
 
 - 主流程　没有找到有效业务步骤
 - 入口　入口没有可确认的有效步骤。
@@ -74,7 +86,7 @@ Agent 启动子任务的有 1 个，调用单独识别的有 0 个，调用单�
 
 **资源图任务平均内置占比 50.0%**　可判定 3/4　|　**Pipeline 源码占比 59.1%**
 
-当前组合为 Base / ADB，共选入 4 / 4 个任务。静态分析读取了 1 份 Pipeline。源码体积统计覆盖所有纳入目录。
+共选入 4 / 4 个任务。静态分析读取了 1 份 Pipeline。源码体积统计覆盖所有纳入目录。
 
 | 仅内置 | 混合 | 仅外部 | 待确认 |
 | ---: | ---: | ---: | ---: |
@@ -106,16 +118,16 @@ Agent 启动子任务的有 1 个，调用单独识别的有 0 个，调用单�
 
 <details><summary>查看入口、证据样例和未解析引用</summary>
 
-- **领取奖励** → ClaimStart（tasks/daily.json）
+- **领取奖励** → ClaimStart（tasks/daily.json） · 全部组合
   - 内置　AlreadyClaimed　resource/base/pipeline/tasks.json
-- **导出识别结果** → FindRecord（tasks/daily.json）
+- **导出识别结果** → FindRecord（tasks/daily.json） · 全部组合
   - 内置　FindRecord　resource/base/pipeline/tasks.json
   - 外部　Forward　resource/base/pipeline/tasks.json
-- **调用脚本** → RunScript（tasks/daily.json）
+- **调用脚本** → RunScript（tasks/daily.json） · 组合 3
   - 外部　RunScript　resource/base/pipeline/tasks.json
-- **预留入口** → Placeholder（tasks/daily.json）
+- **预留入口** → Placeholder（tasks/daily.json） · 组合 1
   - 缺少有效操作或含未知的协议类型。
 
 </details>
 
-仅反映静态可达关系。仅展开可静态解析的默认配置和 Agent 调用，不能据此推断运行耗时、开发工作量或项目质量。
+仅反映静态可达关系。只展开各组合中可静态解析的默认选项和 Agent 调用，不能据此推断运行耗时、开发工作量或项目质量。

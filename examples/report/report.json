@@ -3,16 +3,55 @@
   "project": "MaaPipelineDemo",
   "profile": {
     "interface": "interface.json",
-    "resource": "Base",
-    "controller": "ADB",
+    "filters": {
+      "resource": null,
+      "controller": null
+    },
+    "combinations": [
+      {
+        "resource": "Base",
+        "controller": "ADB",
+        "layers": [
+          "resource/base/pipeline"
+        ],
+        "loadedFiles": 1,
+        "defaultFiles": [],
+        "taskCount": 3,
+        "agentHost": null
+      },
+      {
+        "resource": "Base",
+        "controller": "Win32",
+        "layers": [
+          "resource/base/pipeline"
+        ],
+        "loadedFiles": 1,
+        "defaultFiles": [],
+        "taskCount": 2,
+        "agentHost": "windows"
+      },
+      {
+        "resource": "Desktop",
+        "controller": "Win32",
+        "layers": [
+          "resource/base/pipeline"
+        ],
+        "loadedFiles": 1,
+        "defaultFiles": [],
+        "taskCount": 3,
+        "agentHost": "windows"
+      }
+    ],
+    "inventory": "git",
+    "totalTasks": 4,
+    "resource": null,
+    "controller": null,
+    "agentHost": null,
     "layers": [
       "resource/base/pipeline"
     ],
     "loadedFiles": 1,
-    "defaultFiles": [],
-    "totalTasks": 4,
-    "inventory": "git",
-    "agentHost": null
+    "defaultFiles": []
   },
   "sources": {
     "pipelineBytes": 854,
@@ -58,7 +97,12 @@
         "builtinFiles": [
           "resource/base/pipeline/tasks.json"
         ],
-        "customFiles": []
+        "customFiles": [],
+        "profileIds": [
+          0,
+          1,
+          2
+        ]
       },
       {
         "name": "导出识别结果",
@@ -82,6 +126,11 @@
         ],
         "customFiles": [
           "resource/base/pipeline/tasks.json"
+        ],
+        "profileIds": [
+          0,
+          1,
+          2
         ]
       },
       {
@@ -103,6 +152,9 @@
         "builtinFiles": [],
         "customFiles": [
           "resource/base/pipeline/tasks.json"
+        ],
+        "profileIds": [
+          2
         ]
       },
       {
@@ -122,7 +174,10 @@
         "builtinShare": null,
         "file": "tasks/daily.json",
         "builtinFiles": [],
-        "customFiles": []
+        "customFiles": [],
+        "profileIds": [
+          0
+        ]
       }
     ]
   },
@@ -223,6 +278,25 @@
       {
         "name": "领取奖励",
         "entry": "ClaimStart",
+        "profileIds": [
+          0,
+          1,
+          2
+        ],
+        "variants": [
+          {
+            "kind": "purePipeline",
+            "classification": "pipeline",
+            "firstDecision": "pipeline",
+            "builtinShare": 1,
+            "callback": "none",
+            "profileIds": [
+              0,
+              1,
+              2
+            ]
+          }
+        ],
         "classification": "pipeline",
         "firstDecision": {
           "owner": "pipeline",
@@ -232,7 +306,12 @@
             "AlreadyClaimed"
           ],
           "components": [],
-          "explanation": "ClaimStart 按配置转向 ClaimReward、AlreadyClaimed。"
+          "explanation": "ClaimStart 按配置转向 ClaimReward、AlreadyClaimed。",
+          "profileIds": [
+            0,
+            1,
+            2
+          ]
         },
         "mainFlow": {
           "kind": "purePipeline",
@@ -244,7 +323,6 @@
           "confidence": "supported",
           "usesSubtask": false,
           "guards": [],
-          "recovery": [],
           "gaps": [],
           "regions": [
             {
@@ -266,11 +344,17 @@
               "controllers": [],
               "control": "single",
               "evidence": [],
-              "gaps": []
+              "gaps": [],
+              "profileIds": [
+                0,
+                1,
+                2
+              ]
             }
           ],
           "calls": [],
-          "evidence": []
+          "evidence": [],
+          "recovery": []
         },
         "callback": "none",
         "callbackModes": {},
@@ -281,6 +365,11 @@
             "to": [
               "ClaimReward",
               "AlreadyClaimed"
+            ],
+            "profileIds": [
+              0,
+              1,
+              2
             ]
           }
         ],
@@ -307,6 +396,25 @@
       {
         "name": "导出识别结果",
         "entry": "FindRecord",
+        "profileIds": [
+          0,
+          1,
+          2
+        ],
+        "variants": [
+          {
+            "kind": "pureAgent",
+            "classification": "pipeline",
+            "firstDecision": "pipeline",
+            "builtinShare": 0.6666666666666666,
+            "callback": "confirmed",
+            "profileIds": [
+              0,
+              1,
+              2
+            ]
+          }
+        ],
         "classification": "pipeline",
         "firstDecision": {
           "owner": "pipeline",
@@ -315,7 +423,12 @@
             "Forward"
           ],
           "components": [],
-          "explanation": "FindRecord 按配置转向 Forward。"
+          "explanation": "FindRecord 按配置转向 Forward。",
+          "profileIds": [
+            0,
+            1,
+            2
+          ]
         },
         "mainFlow": {
           "kind": "pureAgent",
@@ -330,7 +443,6 @@
             "FindRecord",
             "CheckExport"
           ],
-          "recovery": [],
           "gaps": [],
           "regions": [
             {
@@ -352,7 +464,12 @@
               "controllers": [],
               "control": "single",
               "evidence": [],
-              "gaps": []
+              "gaps": [],
+              "profileIds": [
+                0,
+                1,
+                2
+              ]
             },
             {
               "entry": "CheckExport",
@@ -373,7 +490,12 @@
               "controllers": [],
               "control": "single",
               "evidence": [],
-              "gaps": []
+              "gaps": [],
+              "profileIds": [
+                0,
+                1,
+                2
+              ]
             }
           ],
           "calls": [
@@ -396,7 +518,12 @@
               "conditional": true,
               "repeated": false,
               "region": "FindRecord",
-              "regionScope": 0
+              "regionScope": 0,
+              "profileIds": [
+                0,
+                1,
+                2
+              ]
             }
           ],
           "evidence": [
@@ -409,9 +536,15 @@
               "line": 13,
               "targets": [
                 "CheckExport"
+              ],
+              "profileIds": [
+                0,
+                1,
+                2
               ]
             }
-          ]
+          ],
+          "recovery": []
         },
         "callback": "confirmed",
         "callbackModes": {
@@ -425,12 +558,22 @@
             "from": "FindRecord",
             "to": [
               "Forward"
+            ],
+            "profileIds": [
+              0,
+              1,
+              2
             ]
           },
           {
             "from": "CheckExport",
             "to": [
               "RunScript"
+            ],
+            "profileIds": [
+              0,
+              1,
+              2
             ]
           }
         ],
@@ -480,7 +623,12 @@
               }
             ],
             "control": false,
-            "transparent": true
+            "transparent": true,
+            "profileIds": [
+              0,
+              1,
+              2
+            ]
           }
         ],
         "diagnostics": [],
@@ -490,13 +638,31 @@
       {
         "name": "调用脚本",
         "entry": "RunScript",
+        "profileIds": [
+          2
+        ],
+        "variants": [
+          {
+            "kind": "pureAgent",
+            "classification": "single",
+            "firstDecision": "single",
+            "builtinShare": 0,
+            "callback": "none",
+            "profileIds": [
+              2
+            ]
+          }
+        ],
         "classification": "single",
         "firstDecision": {
           "owner": "single",
           "node": "RunScript",
           "next": [],
           "components": [],
-          "explanation": "RunScript 只见一次识别或动作，未见多步选路。"
+          "explanation": "RunScript 只见一次识别或动作，未见多步选路。",
+          "profileIds": [
+            2
+          ]
         },
         "mainFlow": {
           "kind": "pureAgent",
@@ -508,7 +674,6 @@
           "confidence": "supported",
           "usesSubtask": false,
           "guards": [],
-          "recovery": [],
           "gaps": [],
           "regions": [
             {
@@ -530,11 +695,15 @@
               "controllers": [],
               "control": "single",
               "evidence": [],
-              "gaps": []
+              "gaps": [],
+              "profileIds": [
+                2
+              ]
             }
           ],
           "calls": [],
-          "evidence": []
+          "evidence": [],
+          "recovery": []
         },
         "callback": "none",
         "callbackModes": {},
@@ -561,13 +730,31 @@
       {
         "name": "预留入口",
         "entry": "Placeholder",
+        "profileIds": [
+          0
+        ],
+        "variants": [
+          {
+            "kind": "unknown",
+            "classification": "unknown",
+            "firstDecision": "unknown",
+            "builtinShare": null,
+            "callback": "none",
+            "profileIds": [
+              0
+            ]
+          }
+        ],
         "classification": "unknown",
         "firstDecision": {
           "owner": "unknown",
           "node": "Placeholder",
           "next": [],
           "components": [],
-          "explanation": "入口没有可确认的有效步骤。"
+          "explanation": "入口没有可确认的有效步骤。",
+          "profileIds": [
+            0
+          ]
         },
         "mainFlow": {
           "kind": "unknown",
@@ -579,7 +766,6 @@
           "confidence": "unknown",
           "usesSubtask": false,
           "guards": [],
-          "recovery": [],
           "gaps": [
             "没有找到有效业务步骤"
           ],
@@ -603,11 +789,15 @@
               "controllers": [],
               "control": "unknown",
               "evidence": [],
-              "gaps": []
+              "gaps": [],
+              "profileIds": [
+                0
+              ]
             }
           ],
           "calls": [],
-          "evidence": []
+          "evidence": [],
+          "recovery": []
         },
         "callback": "none",
         "callbackModes": {},

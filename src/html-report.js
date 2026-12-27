@@ -1,6 +1,14 @@
 import { callbackText } from './entry.js';
 import { labels, definitions } from './main-flow.js';
-import { percent } from './render.js';
+import {
+  combinationName,
+  evidenceScope,
+  percent,
+  profile,
+  scopeNote,
+  taskScope,
+  variantText,
+} from './render.js';
 
 const esc = (x) =>
   String(x ?? '')
@@ -42,7 +50,7 @@ const pathLabels = {
   unknown: '待确认',
 };
 const ratio = (x, y) => (y ? percent(x / y) : '—');
-function evidence(r) {
+function evidence(r, task) {
   return (
     '<li><b>' +
     esc(r.pipelineNode) +
@@ -52,6 +60,7 @@ function evidence(r) {
     (r.registration ? location(r.registration) : '未定位注册') +
     (r.transparent ? ' · 转发或辅助' : '') +
     (r.incomplete ? ' · 分析不完整' : '') +
+    esc(evidenceScope(task, r)) +
     '<br>' +
     r.sources.map(esc).join(' / ') +
     r.effects
@@ -91,7 +100,8 @@ function evidence(r) {
     '</li>'
   );
 }
-function flowDetail(f) {
+function flowDetail(task) {
+  const f = task.mainFlow;
   const roles = { route: '改写路线', dispatch: '代码调度', local: '局部能力', forward: '按参数转发' };
   const via = {
     root: '任务入口',
@@ -112,6 +122,7 @@ function flowDetail(f) {
         (x.repeated ? ' · 循环' : '') +
         ' · ' +
         location(x) +
+        esc(evidenceScope(task, x)) +
         (x.targets.length ? '<br>涉及 ' + x.targets.map(esc).join('、') : '') +
         '</li>',
     );
@@ -130,21 +141,24 @@ function flowDetail(f) {
             esc(x.component) +
             (x.resume.then.length ? '，资源后继 ' + x.resume.then.slice(0, 3).map(esc).join('、') : '')
           : '（异步投递）') +
+        esc(evidenceScope(task, x)) +
         '</li>',
     );
   return (
     '<h3>业务步骤与调用关系</h3><ul>' +
     f.regions
       .slice(0, 1)
-      .flatMap((x) => x.examples)
-      .map(
-        (x) =>
-          '<li>资源选路　' +
-          esc(x.from) +
-          ' → ' +
-          x.to.slice(0, 4).map(esc).join('、') +
-          (x.join ? ' · 汇合于 ' + esc(x.join) : '') +
-          '</li>',
+      .flatMap((region) =>
+        region.examples.map(
+          (x) =>
+            '<li>资源选路　' +
+            esc(x.from) +
+            ' → ' +
+            x.to.slice(0, 4).map(esc).join('、') +
+            (x.join ? ' · 汇合于 ' + esc(x.join) : '') +
+            esc(evidenceScope(task, region)) +
+            '</li>',
+        ),
       )
       .join('') +
     evidence.join('') +
@@ -155,7 +169,7 @@ function flowDetail(f) {
       ? '<p>另计的恢复或中断路径　' +
         f.recovery
           .slice(0, 2)
-          .map((x) => esc(x.from) + ' → ' + esc(x.to))
+          .map((x) => esc(x.from) + ' → ' + esc(x.to) + esc(evidenceScope(task, x)))
           .join(' ／ ') +
         '</p>'
       : '') +
@@ -194,6 +208,7 @@ function flowDetail(f) {
             : '') +
           (x.controllers.length ? ' · 代码控制 ' + x.controllers.map(esc).join('、') : '') +
           (x.gaps.length ? ' · ' + x.gaps.map(esc).join('、') : '') +
+          esc(evidenceScope(task, x)) +
           '<br>' +
           esc(x.source) +
           '</li>',
@@ -202,10 +217,17 @@ function flowDetail(f) {
     '</ul><p>列出前四条调用示例。完整上下文见 report.json。分支和循环为静态可达证据。</p></details>'
   );
 }
-function row(t) {
+function row(t, r) {
   const f = t.mainFlow,
     issues = [...new Set([...f.gaps, ...t.profileIssues, ...t.diagnostics])];
   const calls = t.relationships;
+  const scope = taskScope(r, t);
+  const variants =
+    t.variants?.length > 1
+      ? '<details><summary>组合差异</summary><ul>' +
+        t.variants.map((v) => '<li>' + esc(variantText(v)) + '</li>').join('') +
+        '</ul></details>'
+      : '';
   const importance = (r) =>
     Number(f.evidence.some((x) => x.node === r.pipelineNode)) * 4 +
     Number(r.effects.some((e) => e.status === 'resolved' || e.status === 'routed')) * 2 +
@@ -224,6 +246,7 @@ function row(t) {
     (t.partial || !!f.gaps.length) +
     '"><summary><strong>' +
     esc(t.name) +
+    (scope ? '<small> · ' + esc(taskScope(r, t, true)) + '</small>' : '') +
     '</strong><span class="owner ' +
     f.kind +
     '">' +
@@ -239,7 +262,9 @@ function row(t) {
     '</span></summary><section><b>' +
     esc(f.explanation) +
     '</b>' +
-    flowDetail(f) +
+    (scope ? '<p>适用范围　' + esc(scope) + '</p>' : '') +
+    variants +
+    flowDetail(t) +
     '<p>入口 ' +
     esc(t.entry) +
     '　·　全路径' +
@@ -265,7 +290,7 @@ function row(t) {
       ? '<p>资源跳转举例　' +
         t.pipelineEvidence
           .slice(0, 2)
-          .map((x) => esc(x.from) + ' → ' + x.to.slice(0, 3).map(esc).join('、'))
+          .map((x) => esc(x.from) + ' → ' + x.to.slice(0, 3).map(esc).join('、') + esc(evidenceScope(t, x)))
           .join(' ／ ') +
         '</p>'
       : '') +
@@ -284,13 +309,18 @@ function row(t) {
         '</details>'
       : '') +
     (t.relationships.length
-      ? '<h3>组件与调用位置</h3><ul>' + ordered.slice(0, 3).map(evidence).join('') + '</ul>'
+      ? '<h3>组件与调用位置</h3><ul>' +
+        ordered
+          .slice(0, 3)
+          .map((x) => evidence(x, t))
+          .join('') +
+        '</ul>'
       : '') +
     (t.relationships.length > 3
       ? '<details><summary>全部 ' +
         t.relationships.length +
         ' 个组件绑定</summary><ul>' +
-        t.relationships.map(evidence).join('') +
+        t.relationships.map((x) => evidence(x, t)).join('') +
         '</ul></details>'
       : '') +
     '</section></details>'
@@ -324,6 +354,16 @@ $('reset').onclick=()=>{$('exclude').checked=false;$('q').value=$('owner').value
 export function htmlReport(r) {
   const b = r.agentBridge;
   const title = esc(r.project) + ' · MaaPipelineStats';
+  const scope = r.profile.combinations ?? [];
+  const scopeText = profile(r);
+  const scopeDetail =
+    scope.length > 1
+      ? '<details class="panel"><summary>查看组合及任务数</summary><ol>' +
+        scope.map((c) => '<li>' + esc(combinationName(c)) + ' · ' + c.taskCount + ' 个任务</li>').join('') +
+        '</ol><small>' +
+        scopeNote +
+        '</small></details>'
+      : '';
   const doc =
     '<!doctype html>' +
     '<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
@@ -331,11 +371,15 @@ export function htmlReport(r) {
     '</title><style>' +
     css +
     '</style><main><header><b>MaaPipelineStats</b><span>' +
-    esc([r.profile.resource, r.profile.controller].filter(Boolean).join(' / ') || '默认目录') +
+    esc(scopeText) +
+    (scope.length === 1 && combinationName(scope[0]) !== scopeText
+      ? '（' + esc(combinationName(scope[0])) + '）'
+      : '') +
     '　·　静态分析</span></header>';
   if (!b)
     return (
       doc +
+      scopeDetail +
       '<h1>' +
       title +
       '</h1><p>仅资源图 · ' +
@@ -408,15 +452,16 @@ export function htmlReport(r) {
     m.partial +
     ' 个仍有部分证据缺失。纯 Pipeline 和 Pipeline 主导计入分子，全部 ' +
     m.total +
-    ' 个任务计入分母。如果待确认全部归入 Pipeline，占比上限为 ' +
-    percent(m.upper) +
-    '。</p><div class="strip" aria-hidden="true">' +
+    ' 个任务计入分母。' +
+    (m.counts.unknown ? '如果待确认全部归入 Pipeline，占比上限为 ' + percent(m.upper) + '。' : '') +
+    '</p><div class="strip" aria-hidden="true">' +
     Object.entries(m.counts)
       .map(([k, n]) => '<i class="' + k + '" style="width:' + (100 * n) / (m.total || 1) + '%"></i>')
       .join('') +
     '</div><div class="cards">' +
     cards +
     '</div>' +
+    scopeDetail +
     '<div class="panel"><h2>Pipeline 具体承担了什么？</h2><p>资源安排主流程步骤 ' +
     m.pipelineControl +
     ' 个任务，使用内置识别或动作 ' +
@@ -482,8 +527,8 @@ export function htmlReport(r) {
       .join('') +
     '</select><select id="state" aria-label="回调与未决项"><option value="">全部情况</option><option value="confirmed">找到回调</option><option value="none">未见回调</option><option value="unresolved">未能确认回调</option><option value="partial">还有未决项</option><option value="mix-builtinOnly">只见内置操作</option><option value="mix-mixed">内置和外部都有</option><option value="mix-externalOnly">只见外部操作</option><option value="mix-unknown">操作证据不足</option></select><button id="reset">清空筛选</button></nav>' +
     '<small>点击分类或使用筛选只改变下方列表。单步按可见操作边界判断。</small><div class="table"><div class="head"><span>任务</span><span>主流程</span><span>Agent 调回了什么</span><span class="num">内置占比</span><span class="num">未决项</span></div>' +
-    b.tasks.map(row).join('') +
-    '<p hidden id="empty">没有符合条件的任务</p></div><footer><small>只分析默认配置和可静态追踪的代码。无法由此推断实际执行次数、耗时或项目质量。完整数据见 report.json。</small></footer></main><script>' +
+    b.tasks.map((t) => row(t, r)).join('') +
+    '<p hidden id="empty">没有符合条件的任务</p></div><footer><small>只分析各组合的默认选项和可静态追踪的代码。无法由此推断实际执行次数、耗时或项目质量。完整数据见 report.json。</small></footer></main><script>' +
     script +
     '</script></html>\n'
   );

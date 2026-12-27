@@ -1079,13 +1079,18 @@ function candidates(node, lookup) {
 function evidence() {
   return { reached: /* @__PURE__ */ new Set(), builtin: /* @__PURE__ */ new Set(), custom: /* @__PURE__ */ new Set() };
 }
-function trace({ name: name2, entry }, lookup, union) {
+function includeEvidence(union, seen) {
+  for (const group of ["reached", "builtin", "custom"]) {
+    for (const id of seen[group]) union[group].add(id);
+  }
+}
+function trace(task2, lookup, union, aggregate) {
   const seen = evidence();
   const executed = /* @__PURE__ */ new Map();
   const missing = /* @__PURE__ */ new Set();
   const bindings = /* @__PURE__ */ new Map();
   const requested = /* @__PURE__ */ new Set();
-  const pending = [[entry, false]];
+  const pending = [[task2.entry, false]];
   let unknown3 = false;
   while (pending.length) {
     const [id, recognitionOnly] = pending.pop();
@@ -1129,7 +1134,7 @@ function trace({ name: name2, entry }, lookup, union) {
     if (!bindings.has(key)) missing.add("[Anchor]" + key);
   }
   let branches = 0;
-  for (const edges of executed.values()) {
+  for (const [source, edges] of executed) {
     const targets = /* @__PURE__ */ new Set();
     for (const edge of edges) {
       const names = edge.anchor ? bindings.get(edge.name) ?? [] : [edge.name];
@@ -1138,13 +1143,21 @@ function trace({ name: name2, entry }, lookup, union) {
       }
       if (targets.size > 1) {
         branches++;
+        aggregate?.branches.add(source);
         break;
       }
     }
   }
-  for (const group of ["reached", "builtin", "custom"]) {
-    for (const id of seen[group]) union[group].add(id);
+  includeEvidence(union, seen);
+  const result = taskSummary(task2, seen, branches, missing, unknown3);
+  if (aggregate) {
+    includeEvidence(aggregate.seen, seen);
+    for (const id of missing) aggregate.missing.add(id);
+    if (result.kind === "unknown") aggregate.unknown = true;
   }
+  return result;
+}
+function taskSummary({ name: name2, entry }, seen, branches, missing, unknown3) {
   const builtin = seen.builtin.size;
   const custom = seen.custom.size;
   let kind = "unknown";
@@ -1166,7 +1179,41 @@ function trace({ name: name2, entry }, lookup, union) {
     customExample: seen.custom.values().next().value ?? null
   };
 }
-function analyzeGraph(nodes, entries) {
+function createGraphAggregate() {
+  const names = /* @__PURE__ */ new Set();
+  const external = /* @__PURE__ */ new Set();
+  const tasks = /* @__PURE__ */ new Map();
+  return {
+    addNodes(all, custom) {
+      for (const id of all) names.add(id);
+      for (const id of custom) external.add(id);
+    },
+    task({ taskId, name: name2, entry }) {
+      if (!Number.isInteger(taskId)) throw new Error("Missing PI task ID for " + name2);
+      if (!tasks.has(taskId)) {
+        tasks.set(taskId, {
+          name: name2,
+          entry,
+          seen: evidence(),
+          branches: /* @__PURE__ */ new Set(),
+          missing: /* @__PURE__ */ new Set(),
+          unknown: false
+        });
+      }
+      return tasks.get(taskId);
+    },
+    finish() {
+      const union = evidence();
+      const rows = [...tasks.keys()].sort((a, b) => a - b).map((id) => {
+        const t = tasks.get(id);
+        includeEvidence(union, t.seen);
+        return taskSummary(t, t.seen, t.branches.size, t.missing, t.unknown);
+      });
+      return graphSummary(names, external, union, rows);
+    }
+  };
+}
+function analyzeGraph(nodes, entries, aggregate) {
   const graph = /* @__PURE__ */ new Map();
   const names = /* @__PURE__ */ new Set();
   const external = /* @__PURE__ */ new Set();
@@ -1186,8 +1233,12 @@ function analyzeGraph(nodes, entries) {
       const base = Object.hasOwn(nodes, name2) ? nodes[name2] : void 0;
       register(overrides, name2, applyOverride(base, patch));
     }
-    return trace(task2, (id) => overrides.get(id) ?? graph.get(id), union);
+    return trace(task2, (id) => overrides.get(id) ?? graph.get(id), union, aggregate?.task(task2));
   });
+  aggregate?.addNodes(names, external);
+  return graphSummary(names, external, union, tasks);
+}
+function graphSummary(names, external, union, tasks) {
   let reachableBothCount = 0;
   for (const id of union.custom) if (union.builtin.has(id)) reachableBothCount++;
   return {
@@ -1362,7 +1413,10 @@ function selectedCases(option, issue) {
   if (selected.length !== wanted.size) issue("default_case 与 cases 不匹配");
   return selected;
 }
-function resolveTasks({ pi, fragments, resource = {}, controller = {}, nodes = {}, warnings = [] }) {
+function warnProfileIssues(warnings, count) {
+  if (count) warnings.push(count + " 个任务存在无法确定的选项默认值或配置问题，详见任务的 profileIssues。");
+}
+function resolveTasks({ pi, fragments, resource = {}, controller = {}, nodes = {}, warnings }) {
   const records = fragments ?? [{ path: "interface.json", data: pi }];
   const options = /* @__PURE__ */ new Map();
   const global = /* @__PURE__ */ new Set();
@@ -1391,7 +1445,7 @@ function resolveTasks({ pi, fragments, resource = {}, controller = {}, nodes = {
       };
       if (!object2(task2) || typeof task2.entry !== "string" || !task2.entry)
         throw new Error("Invalid task entry in " + path);
-      totalTasks++;
+      const taskId = totalTasks++;
       if (!active(task2)) continue;
       const name2 = String(task2.name || task2.entry);
       if (names.has(name2)) throw new Error("Duplicate task name: " + name2);
@@ -1430,12 +1484,18 @@ function resolveTasks({ pi, fragments, resource = {}, controller = {}, nodes = {
       for (const key of list2(controller.option)) processOption(key);
       for (const key of list2(task2.option)) processOption(key);
       apply(task2.pipeline_override, path);
-      entries.push({ name: name2, entry: task2.entry, path, override, overrideSources, profileIssues: [...issues] });
+      entries.push({
+        taskId,
+        name: name2,
+        entry: task2.entry,
+        path,
+        override,
+        overrideSources,
+        profileIssues: [...issues]
+      });
     }
   }
-  const uncertain = entries.filter((item) => item.profileIssues.length);
-  if (uncertain.length)
-    warnings.push(uncertain.length + " 个任务存在无法确定的选项默认值或配置问题，详见任务的 profileIssues。");
+  if (warnings) warnProfileIssues(warnings, entries.filter((item) => item.profileIssues.length).length);
   return { entries, totalTasks };
 }
 
@@ -7851,6 +7911,147 @@ function callbackText(t) {
   return t.relationships.length ? "未见业务回调" : "未见 Custom 回调";
 }
 
+// src/bridge-aggregate.js
+var byId = (a, b) => a - b;
+var include = (set, values2) => {
+  for (const value of values2) set.add(value);
+};
+function observations() {
+  const rows = /* @__PURE__ */ new Map();
+  return {
+    add(ids, values2) {
+      for (const value of values2) {
+        const key = JSON.stringify(value);
+        if (!rows.has(key)) rows.set(key, { ...value, profileIds: /* @__PURE__ */ new Set() });
+        include(rows.get(key).profileIds, ids);
+      }
+    },
+    list() {
+      return [...rows.values()].map((row3) => ({ ...row3, profileIds: [...row3.profileIds].sort(byId) })).sort((a, b) => a.profileIds[0] - b.profileIds[0]);
+    }
+  };
+}
+var consensus = (values2, fallback = "unknown") => {
+  const [first] = values2;
+  return values2.every((value) => value === first) ? first : fallback;
+};
+function mergeDecision(decisions) {
+  if (decisions.length === 1) return decisions[0];
+  const owner = consensus(decisions.map((d) => d.owner));
+  return {
+    owner,
+    node: consensus(
+      decisions.map((d) => d.node),
+      null
+    ),
+    next: [],
+    components: [],
+    explanation: owner === "unknown" ? "不同配置的入口决策无法统一判定。" : "各配置的入口归属一致，具体选路见各配置。",
+    variants: decisions
+  };
+}
+function mergeFlow(flows, evidence3, guards, gaps) {
+  const kinds = [...new Set(flows.map((f) => f.kind))];
+  let kind = consensus(kinds);
+  if (kinds.length > 1) {
+    if (kinds.every((k) => k === "purePipeline" || k === "pipelineLed")) kind = "pipelineLed";
+    else if (kinds.every((k) => k === "pureAgent" || k === "agentLed")) kind = "agentLed";
+  }
+  let explanation = consensus(
+    flows.map((f) => f.explanation),
+    definitions[kind]
+  );
+  if (kinds.length > 1) {
+    explanation = "不同配置分别判为" + kinds.map((k) => labels[k]).join("、") + "，汇总为" + labels[kind] + "。";
+    if (kind === "unknown") gaps.add("各配置的主流程归属无法统一判定");
+  }
+  return {
+    kind,
+    single: flows.every((f) => f.single),
+    explanation,
+    pipelineControl: flows.some((f) => f.pipelineControl),
+    agentControl: flows.some((f) => f.agentControl),
+    usesBuiltin: flows.some((f) => f.usesBuiltin),
+    confidence: kind === "unknown" ? "unknown" : flows.some((f) => f.confidence === "partial") ? "partial" : "supported",
+    usesSubtask: flows.some((f) => f.usesSubtask),
+    guards: [...guards],
+    gaps: [...gaps],
+    ...Object.fromEntries(Object.entries(evidence3).map(([key, rows]) => [key, rows.list()]))
+  };
+}
+function createTaskAggregate(name2, entry) {
+  const ids = /* @__PURE__ */ new Set(), builtin = /* @__PURE__ */ new Set(), external = /* @__PURE__ */ new Set(), direct = /* @__PURE__ */ new Set(), baseline = /* @__PURE__ */ new Set(), reached = /* @__PURE__ */ new Set(), targets = /* @__PURE__ */ new Set(), agents = /* @__PURE__ */ new Set(), jumpKeys = /* @__PURE__ */ new Set(), diagnostics = /* @__PURE__ */ new Set(), issues = /* @__PURE__ */ new Set(), guards = /* @__PURE__ */ new Set(), gaps = /* @__PURE__ */ new Set();
+  const variants = observations(), decisions = observations(), jumps = observations(), bindings = observations(), flowEvidence = {
+    regions: observations(),
+    calls: observations(),
+    evidence: observations(),
+    recovery: observations()
+  };
+  const flows = [];
+  let hasBase = false;
+  return {
+    add(profileIds, task2, raw) {
+      include(ids, profileIds);
+      include(builtin, raw.builtin);
+      include(external, raw.external);
+      include(direct, raw.direct);
+      include(baseline, raw.baseline);
+      hasBase ||= task2.baseReachable !== null;
+      include(reached, task2.reachableNames);
+      include(targets, task2.callbackTargets);
+      include(agents, task2.agentEvidence);
+      include(diagnostics, task2.diagnostics);
+      include(issues, task2.profileIssues);
+      const { classification, firstDecision, mainFlow: mainFlow2, builtinShare, callback } = task2;
+      variants.add(profileIds, [
+        { kind: mainFlow2.kind, classification, firstDecision: firstDecision.owner, builtinShare, callback }
+      ]);
+      decisions.add(profileIds, [firstDecision]);
+      for (const jump of raw.pipelineEvidence) jumpKeys.add(JSON.stringify(jump));
+      jumps.add(profileIds, task2.pipelineEvidence);
+      bindings.add(profileIds, task2.relationships);
+      for (const [key, rows] of Object.entries(flowEvidence)) rows.add(profileIds, mainFlow2[key]);
+      include(guards, mainFlow2.guards);
+      include(gaps, mainFlow2.gaps);
+      const { regions, calls: calls3, evidence: evidence3, recovery, ...summary } = mainFlow2;
+      flows.push(summary);
+    },
+    finish() {
+      const results = variants.list();
+      const additionalNames = [...reached].filter((id) => !baseline.has(id));
+      const partial = !!(diagnostics.size || issues.size);
+      const total = builtin.size + external.size + direct.size;
+      return {
+        name: name2,
+        entry,
+        profileIds: [...ids].sort(byId),
+        variants: results,
+        classification: consensus(results.map((v) => v.classification)),
+        firstDecision: mergeDecision(decisions.list()),
+        mainFlow: mergeFlow(flows, flowEvidence, guards, gaps),
+        callback: targets.size ? "confirmed" : partial ? "unresolved" : "none",
+        callbackModes: {},
+        callbackTargets: [...targets],
+        pipelineEvidence: jumps.list(),
+        pipelineDecisions: jumpKeys.size,
+        agentEvidence: [...agents],
+        builtin: builtin.size,
+        custom: external.size,
+        direct: direct.size,
+        builtinShare: total ? builtin.size / total : null,
+        partial,
+        reachableNames: [...reached],
+        additionalNames,
+        additionalCount: additionalNames.length,
+        baseReachable: hasBase ? baseline.size : null,
+        relationships: bindings.list(),
+        diagnostics: [...diagnostics],
+        profileIssues: [...issues]
+      };
+    }
+  };
+}
+
 // src/agent-bridge.js
 var object3 = (value) => value != null && typeof value === "object" && !Array.isArray(value);
 var list3 = (value) => value == null ? [] : Array.isArray(value) ? value : [value];
@@ -8300,13 +8501,6 @@ function trace2(entry, base, env) {
   const partial = !!(diagnostics.size || issues.length);
   const b = builtin.size, c = external.size + direct.size;
   const classification = p && a ? "joint" : partial ? "unknown" : p ? "pipeline" : a ? "agent" : b + c ? "single" : "unknown";
-  const modes = {};
-  for (const rel of relations.values())
-    for (const e of rel.effects) {
-      if (!["resolved", "routed"].includes(e.status)) continue;
-      const key = e.op === "postTask" ? "task" : e.op;
-      modes[key] = (modes[key] ?? 0) + 1;
-    }
   const decisions = new Map(pipelineEvidence.map((e) => [e.from, e]));
   const firstDecision = entryDecision(
     entry.entry,
@@ -8318,14 +8512,14 @@ function trace2(entry, base, env) {
     (id) => info2(initial, id)
   );
   const additionalNames = [...reached].filter((x) => !baseline.has(x));
-  return {
+  const task2 = {
     name: entry.name,
     entry: entry.entry,
     classification,
     firstDecision,
     mainFlow: mainFlow(startState, { issues, diagnostics, builtin: b, external: c }),
     callback: callbacks.size ? "confirmed" : partial ? "unresolved" : "none",
-    callbackModes: modes,
+    callbackModes: {},
     callbackTargets: [...callbacks],
     pipelineEvidence: pipelineEvidence.slice(0, 4),
     pipelineDecisions: pipelineEvidence.length,
@@ -8343,16 +8537,53 @@ function trace2(entry, base, env) {
     diagnostics: [...diagnostics],
     profileIssues: issues
   };
+  env.aggregate?.addTask(entry.taskId, env.profileIds, task2, {
+    builtin,
+    external,
+    direct,
+    baseline,
+    pipelineEvidence
+  });
+  return task2;
 }
-function analyzeAgentBridge({ nodes, entries, registrations, definitions: definitions2 = /* @__PURE__ */ new Map(), baseGraph }) {
+function createBridgeAggregate() {
+  const tasks = /* @__PURE__ */ new Map(), registrations = /* @__PURE__ */ new Set(), registrationCoverage = /* @__PURE__ */ new Map(), dynamicSites = /* @__PURE__ */ new Map();
+  return {
+    addTask(id, ids, task2, evidence3) {
+      if (!Number.isInteger(id)) throw new Error("Missing PI task ID for " + task2.name);
+      if (!tasks.has(id)) tasks.set(id, createTaskAggregate(task2.name, task2.entry));
+      tasks.get(id).add(ids, task2, evidence3);
+    },
+    addCoverage(regs, coverage2, sites) {
+      for (const r of regs) registrations.add(JSON.stringify([r.kind, r.name, r.file, r.line]));
+      for (const [key, ok] of coverage2) record(registrationCoverage, key, ok);
+      for (const [key, ok] of sites) record(dynamicSites, key, ok);
+    },
+    finish() {
+      const rows = [...tasks.keys()].sort((a, b) => a - b).map((id) => tasks.get(id).finish());
+      return summarizeBridge(rows, registrations.size, registrationCoverage, dynamicSites);
+    }
+  };
+}
+function analyzeAgentBridge({
+  nodes,
+  entries,
+  registrations = [],
+  definitions: definitions2 = /* @__PURE__ */ new Map(),
+  baseGraph,
+  aggregate,
+  profileIds
+}) {
   const regMap = /* @__PURE__ */ new Map(), registrationCoverage = /* @__PURE__ */ new Map(), dynamicSites = /* @__PURE__ */ new Map();
-  for (const reg of registrations ?? []) {
+  for (const reg of registrations) {
     if (!reg.name || !reg.kind || typeof reg.resolve !== "function") continue;
     const key = reg.kind + "\0" + reg.name;
     if (!regMap.has(key)) regMap.set(key, []);
     regMap.get(key).push(reg);
   }
   const env = {
+    aggregate,
+    profileIds,
     nodes,
     definitions: definitions2,
     registrations: regMap,
@@ -8362,6 +8593,10 @@ function analyzeAgentBridge({ nodes, entries, registrations, definitions: defini
     names: new Set(Object.keys(nodes))
   };
   const tasks = entries.map((e, i2) => trace2(e, baseGraph?.tasks?.[i2], env));
+  aggregate?.addCoverage(registrations, registrationCoverage, dynamicSites);
+  return summarizeBridge(tasks, registrations.length, registrationCoverage, dynamicSites);
+}
+function summarizeBridge(tasks, registrationCount, registrationCoverage, dynamicSites) {
   const kinds = { pipeline: 0, joint: 0, agent: 0, single: 0, unknown: 0 };
   const firstDecisions = { ...kinds };
   const callbacks = { confirmed: 0, none: 0, unresolved: 0 };
@@ -8378,12 +8613,22 @@ function analyzeAgentBridge({ nodes, entries, registrations, definitions: defini
     operationMix[t.operationMix]++;
   }
   const routeSites = /* @__PURE__ */ new Map();
-  for (const t of tasks)
+  for (const t of tasks) {
+    const seen = /* @__PURE__ */ new Set();
     for (const rel of t.relationships)
       for (const e of rel.effects) {
         if (["override", "next", "anchor"].includes(e.op))
           record(routeSites, JSON.stringify([e.file, e.line, e.op]), e.status === "mutation");
+        if (e.status !== "resolved" && e.status !== "routed") continue;
+        if (t.profileIds) {
+          const key = JSON.stringify([rel.pipelineNode, rel.kind, rel.name, e]);
+          if (seen.has(key)) continue;
+          seen.add(key);
+        }
+        const mode = e.op === "postTask" ? "task" : e.op;
+        t.callbackModes[mode] = (t.callbackModes[mode] ?? 0) + 1;
       }
+  }
   const scores = tasks.filter((t) => t.builtinShare !== null);
   const callbackModes = { task: 0, recognition: 0, action: 0 };
   for (const t of tasks)
@@ -8411,7 +8656,7 @@ function analyzeAgentBridge({ nodes, entries, registrations, definitions: defini
       mutationSites: countResolved(routeSites)
     },
     relationshipCount: tasks.reduce((sum, t) => sum + t.relationships.length, 0),
-    registrations: registrations.length,
+    registrations: registrationCount,
     tasks
   };
 }
@@ -8486,7 +8731,7 @@ function readObject(root, names, path) {
   if (!isObject(result)) throw new Error("Expected a JSON object in " + path);
   return result;
 }
-function selectProfile(pi, options) {
+function selectProfiles(pi, options) {
   const select = (items, name2, label) => {
     if (!name2) return items;
     const matches = items.filter((item) => item.name === name2);
@@ -8498,15 +8743,14 @@ function selectProfile(pi, options) {
   };
   const resources = select(list4(pi.resource), options.resource, "resource");
   const controllers = select(list4(pi.controller), options.controller, "controller");
+  const profiles = [];
   for (const resource of resources.length ? resources : [{}]) {
     for (const controller of controllers.length ? controllers : [{}]) {
-      if (!controller.name || permits(resource.controller, controller.name)) return { resource, controller };
+      if (permitted(resource.controller, controller.name)) profiles.push({ resource, controller });
     }
   }
-  throw new Error("No compatible resource and controller pair");
-}
-function permits(filter, name2) {
-  return !name2 || filter == null || list4(filter).includes(name2);
+  if (!profiles.length) throw new Error("No compatible resource and controller pair");
+  return profiles;
 }
 function pipelineDirs(paths, dir) {
   return paths.map((path) => import_node_path3.posix.join(relative(dir, path), "pipeline"));
@@ -8514,7 +8758,7 @@ function pipelineDirs(paths, dir) {
 function loadNodes(files, roots, read, names) {
   const nodes = /* @__PURE__ */ Object.create(null);
   const definitions2 = /* @__PURE__ */ new Map();
-  let loadedFiles = 0;
+  const loadedFiles = /* @__PURE__ */ new Set();
   let defaults = {};
   const defaultFiles = [];
   for (const root of roots) {
@@ -8528,7 +8772,7 @@ function loadNodes(files, roots, read, names) {
     }
     for (const path of files) {
       if (root !== "." && !path.startsWith(root + "/")) continue;
-      loadedFiles++;
+      loadedFiles.add(path);
       for (const [name2, node] of Object.entries(read(path))) {
         if (name2.startsWith("$")) continue;
         if (!isObject(node)) throw new Error("Invalid node " + name2 + " in " + path);
@@ -8542,44 +8786,62 @@ function loadNodes(files, roots, read, names) {
   }
   return { nodes, definitions: definitions2, loadedFiles, defaultFiles };
 }
-function prepareProject(project = ".", options = {}) {
+function agentHost(controller) {
+  if (/^Win32/i.test(controller.type)) return "windows";
+  if (/^MacOS/i.test(controller.type)) return "darwin";
+  if (/^Linux/i.test(controller.type)) return "linux";
+  return null;
+}
+function prepareProject(project, options) {
   const root = (0, import_node_fs2.realpathSync)(project);
   const { files, tracked } = inventory(root);
   const names = new Set(files.map((file) => file.path));
-  const read = (path) => readObject(root, names, path);
+  const objects = /* @__PURE__ */ new Map();
+  const read = (path) => {
+    if (!objects.has(path)) objects.set(path, readObject(root, names, path));
+    return objects.get(path);
+  };
   const warnings = [];
   const interfacePath = options.interface ? relative(".", options.interface) : interfaces.find((path) => names.has(path));
   const pi = interfacePath ? read(interfacePath) : {};
   const dir = interfacePath ? import_node_path3.posix.dirname(interfacePath) : ".";
-  const { resource, controller } = selectProfile(pi, options);
-  const declared = pipelineDirs(
-    [
-      ...list4(pi.resource).flatMap((r) => list4(r.path)),
-      ...list4(pi.controller).flatMap((c) => list4(c.attach_resource_path))
-    ],
+  const pairs = selectProfiles(pi, options);
+  const bases = pipelineDirs(
+    list4(pi.resource).flatMap((r) => list4(r.path)),
     dir
   );
-  const sources = measureSources(files, { ...options, resourceDirs: declared });
+  const overlays = pipelineDirs(
+    list4(pi.controller).flatMap((c) => list4(c.attach_resource_path)),
+    dir
+  );
+  const sources = measureSources(files, { ...options, resourceDirs: [...bases, ...overlays] });
   if (!sources.pipelineFiles.length && !interfacePath) {
     throw new Error(
       "No Pipeline files or interface found. Check the project root, tracked files or --interface / --pipeline-root."
     );
   }
-  let layers = options.pipelineRoots?.map((path) => relative(".", path)) ?? pipelineDirs([...list4(resource.path), ...list4(controller.attach_resource_path)], dir);
-  if (!layers.length) {
-    const discovered = [
-      ...new Set(sources.pipelineFiles.map((p) => p.match(/^(.*?\bpipeline)\//i)?.[1] ?? import_node_path3.posix.dirname(p)))
-    ];
-    layers = discovered.slice(0, 1);
-    if (discovered.length > 1)
-      warnings.push("没有资源加载顺序，仅分析首个目录。可按顺序指定 --pipeline-root。");
+  const explicit = options.pipelineRoots?.map((path) => relative(".", path));
+  const discovered = /* @__PURE__ */ new Set();
+  if (!explicit && !bases.length) {
+    for (const path of sources.pipelineFiles) {
+      const root2 = path.match(/^(.*?\bpipeline)\//i)?.[1] ?? import_node_path3.posix.dirname(path);
+      if (!overlays.includes(root2)) discovered.add(root2);
+    }
   }
-  const { nodes, definitions: definitions2, loadedFiles, defaultFiles } = loadNodes(
-    sources.pipelineFiles,
-    layers,
-    read,
-    names
-  );
+  const profiles = pairs.flatMap(({ resource, controller }) => {
+    const pair = { resource, controller, host: agentHost(controller) };
+    if (explicit) return [{ ...pair, layers: explicit }];
+    const extra = pipelineDirs(list4(controller.attach_resource_path), dir);
+    if (discovered.size > 1)
+      return [...discovered].map((inferredRoot) => ({
+        ...pair,
+        inferredRoot,
+        layers: [inferredRoot, ...extra]
+      }));
+    return [{ ...pair, layers: [...pipelineDirs(list4(resource.path), dir), ...discovered, ...extra] }];
+  });
+  if (profiles.some((p) => p.inferredRoot))
+    warnings.push("没有资源加载顺序，已分别分析各 Pipeline 目录。可按顺序指定 --pipeline-root 叠加。");
   const fragments = interfacePath ? [
     { path: interfacePath, data: pi },
     ...list4(pi.import).map((item) => {
@@ -8587,23 +8849,113 @@ function prepareProject(project = ".", options = {}) {
       return { path, data: read(path) };
     })
   ] : [];
-  const resolved2 = resolveTasks({ pi, fragments, resource, controller, nodes, warnings });
-  const entries = resolved2.entries;
-  const graph = analyzeGraph(nodes, entries);
+  const profile2 = {
+    interface: interfacePath ?? null,
+    filters: { resource: options.resource || null, controller: options.controller || null },
+    combinations: profiles.map(({ resource, controller, layers, inferredRoot }) => ({
+      resource: resource.name ?? null,
+      controller: controller.name ?? null,
+      ...inferredRoot && { inferredRoot },
+      layers
+    })),
+    inventory: tracked ? "git" : "directory"
+  };
+  return { root, pi, profile: profile2, profiles, fragments, sources, warnings, read, names };
+}
+function resolveGroups(input2, ids, stack, withAgents) {
+  const { pi, fragments, profiles, profile: profile2 } = input2;
+  const groups = /* @__PURE__ */ new Map();
+  for (const id of ids) {
+    const { resource, controller, host } = profiles[id];
+    const { entries, totalTasks } = resolveTasks({
+      pi,
+      fragments,
+      resource,
+      controller,
+      nodes: stack.nodes
+    });
+    profile2.totalTasks = totalTasks;
+    const combo = profile2.combinations[id];
+    combo.loadedFiles = stack.loadedFiles.size;
+    combo.defaultFiles = stack.defaultFiles;
+    combo.taskCount = entries.length;
+    if (withAgents) combo.agentHost = host;
+    const key = ids.length === 1 ? "" : JSON.stringify([withAgents && host, entries]);
+    if (!groups.has(key)) groups.set(key, { entries, host, profileIds: [] });
+    groups.get(key).profileIds.push(id);
+  }
+  return groups.values();
+}
+function analyzeProject(input2, agents) {
+  const { root, pi, profile: profile2, profiles, sources, warnings, read, names } = input2;
+  const { combinations } = profile2;
+  const multiple = profiles.length > 1;
+  const graphAggregate = multiple ? createGraphAggregate() : null;
+  const bridgeAggregate = multiple && agents ? createBridgeAggregate() : null;
+  const loaded = /* @__PURE__ */ new Set();
+  const metadata2 = [];
+  const unresolved = /* @__PURE__ */ new Set();
+  let graph, agentBridge;
+  const stacks = Map.groupBy(profiles.keys(), (i2) => JSON.stringify(profiles[i2].layers));
+  for (const ids of stacks.values()) {
+    const stack = loadNodes(sources.pipelineFiles, profiles[ids[0]].layers, read, names);
+    const { nodes, definitions: definitions2 } = stack;
+    for (const path of stack.loadedFiles) loaded.add(path);
+    for (const { entries, host, profileIds } of resolveGroups(input2, ids, stack, !!agents)) {
+      graph = analyzeGraph(nodes, entries, graphAggregate);
+      for (const [i2, entry] of entries.entries()) {
+        const info2 = metadata2[entry.taskId] ??= { file: entry.path, profileIds: [] };
+        info2.profileIds.push(...profileIds);
+        if (entry.profileIssues.length) unresolved.add(entry.taskId);
+        for (const kind of ["builtin", "custom"]) {
+          const example = graph.tasks[i2][kind + "Example"];
+          if (example && !info2[kind + "Files"]) {
+            info2[kind + "Files"] = [
+              ...definitions2.get(example) ?? [],
+              ...entry.overrideSources[example] ?? []
+            ];
+          }
+        }
+      }
+      if (agents) {
+        agentBridge = analyzeAgentBridge({
+          nodes,
+          entries,
+          definitions: definitions2,
+          baseGraph: graph,
+          registrations: agents.byHost.get(host),
+          aggregate: bridgeAggregate,
+          profileIds
+        });
+      }
+    }
+  }
+  if (graphAggregate) graph = graphAggregate.finish();
+  if (bridgeAggregate) agentBridge = bridgeAggregate.finish();
+  for (const key of agents ? ["resource", "controller", "agentHost"] : ["resource", "controller"]) {
+    const values2 = new Set(combinations.map((c) => c[key]));
+    profile2[key] = values2.size === 1 ? combinations[0][key] : null;
+  }
+  profile2.layers = stacks.size === 1 ? combinations[0].layers : [];
+  profile2.loadedFiles = loaded.size;
+  profile2.defaultFiles = [...new Set(combinations.flatMap((c) => c.defaultFiles))];
+  const details = metadata2.filter(Boolean);
   const kinds = { builtin: 0, mixed: 0, delegated: 0, unknown: 0 };
   for (const [index, task2] of graph.tasks.entries()) {
     kinds[task2.kind]++;
     task2.builtinShare = task2.kind === "unknown" ? null : task2.builtin / (task2.builtin + task2.custom);
-    const entry = entries[index];
-    task2.file = entry.path;
-    const locations = (name2) => name2 ? [...definitions2.get(name2) || [], ...entry.overrideSources[name2] ?? []] : [];
-    task2.builtinFiles = locations(task2.builtinExample);
-    task2.customFiles = locations(task2.customExample);
+    const info2 = details[index];
+    task2.file = info2.file;
+    task2.builtinFiles = info2.builtinFiles ?? [];
+    task2.customFiles = info2.customFiles ?? [];
+    if (multiple) task2.profileIds = info2.profileIds.sort((a, b) => a - b);
   }
   const assessed = graph.tasks.length - kinds.unknown;
   const builtinShare = assessed ? graph.tasks.reduce((sum, task2) => sum + (task2.builtinShare ?? 0), 0) / assessed : null;
-  if (!loadedFiles) warnings.push("选定资源未找到 Pipeline 文件，请检查构建步骤、资源目录与排除规则。");
-  if (!entries.length) warnings.push("未找到可用任务入口，无法评估可达节点。");
+  warnProfileIssues(warnings, unresolved.size);
+  const empty2 = combinations.filter((c) => !c.loadedFiles).length;
+  if (empty2) warnings.push(empty2 + " 组配置未找到 Pipeline 文件，请检查构建步骤、资源目录与排除规则。");
+  if (!graph.tasks.length) warnings.push("未找到可用任务入口，无法评估可达节点。");
   if (kinds.unknown) warnings.push(kinds.unknown + " 个任务在资源图中证据不足或引用不完整，参见资源图明细。");
   if (!sources.agentFiles.length && (list4(pi.agent).length || graph.customNodeCount > 0)) {
     sources.pipelineShare = null;
@@ -8611,65 +8963,70 @@ function prepareProject(project = ".", options = {}) {
       "检测到 Agent 声明或外部调用，但未定位到 Agent 源码。请检查 --agent-root，源码占比暂不显示。"
     );
   }
-  const report = {
+  if (agents) {
+    agentBridge.parse = agents.parse;
+    const { partial, unsupported, skipped } = agents.parse;
+    if (partial.length || unsupported.length || skipped.length)
+      warnings.push(
+        "Agent 语法树含错误的文件 " + partial.length + " 份，语言未支持 " + unsupported.length + " 份，跳过 " + skipped.length + " 份。详见 agentBridge.parse。"
+      );
+  }
+  return {
     schemaVersion: 2,
     project: String(pi.name || (0, import_node_path3.basename)(root)),
-    profile: {
-      interface: interfacePath ?? null,
-      resource: resource.name ?? null,
-      controller: controller.name ?? null,
-      layers,
-      loadedFiles,
-      defaultFiles,
-      totalTasks: resolved2.totalTasks,
-      inventory: tracked ? "git" : "directory"
-    },
+    profile: profile2,
     sources,
     graph,
     kinds,
     assessed,
     builtinShare,
-    warnings
+    warnings,
+    ...agentBridge && { agentBridge }
   };
-  return { report, root, nodes, entries, definitions: definitions2, controller };
 }
 async function inspectProjectWithAgents(project = ".", options = {}) {
-  const { report, root, nodes, entries, definitions: definitions2, controller } = prepareProject(project, options);
+  const input2 = prepareProject(project, options);
   function* agentFiles() {
-    for (const path of report.sources.agentFiles) {
-      yield { path, source: (0, import_node_fs2.readFileSync)((0, import_node_path3.join)(root, path), "utf8") };
+    for (const path of input2.sources.agentFiles) {
+      yield { path, source: (0, import_node_fs2.readFileSync)((0, import_node_path3.join)(input2.root, path), "utf8") };
     }
   }
-  const host = /^Win32/i.test(controller.type) ? "windows" : /^MacOS/i.test(controller.type) ? "darwin" : /^Linux/i.test(controller.type) ? "linux" : null;
-  const go = createGoIndex(host);
-  report.profile.agentHost = host;
+  const hosts = new Set(input2.profiles.map((p) => p.host));
+  const go = new Map([...hosts].map((host) => [host, createGoIndex(host)]));
   const cpp = createCppIndex();
   const scripts = createScriptIndex();
-  const parseDiagnostics = await parseFiles(agentFiles(), (hit) => {
-    if (hit.language === "go") go.visit(hit);
+  const parse4 = await parseFiles(agentFiles(), (hit) => {
+    if (hit.language === "go") for (const index of go.values()) index.visit(hit);
     else if (hit.language === "cpp") cpp.visit(hit);
     else scripts.visit(hit);
   });
-  const registrations = [...go.finish(), ...cpp.finish(), ...scripts.finish()];
-  report.agentBridge = analyzeAgentBridge({
-    nodes,
-    entries,
-    registrations,
-    definitions: definitions2,
-    baseGraph: report.graph
-  });
-  report.agentBridge.parse = parseDiagnostics;
-  if (parseDiagnostics.partial.length || parseDiagnostics.unsupported.length || parseDiagnostics.skipped.length) {
-    report.warnings.push(
-      "Agent 语法树含错误的文件 " + parseDiagnostics.partial.length + " 份，语言未支持 " + parseDiagnostics.unsupported.length + " 份，跳过 " + parseDiagnostics.skipped.length + " 份。详见 agentBridge.parse。"
-    );
-  }
-  return report;
+  const common = [...cpp.finish(), ...scripts.finish()];
+  const byHost = new Map([...go].map(([host, index]) => [host, [...index.finish(), ...common]]));
+  return analyzeProject(input2, { byHost, parse: parse4 });
 }
 
 // src/output.js
 var import_node_fs3 = require("node:fs");
 var import_node_path4 = require("node:path");
+
+// src/language-icons.js
+var languageIcons = {
+  "C++": "M22.394 6c-.167-.29-.398-.543-.652-.69L12.926.22c-.509-.294-1.34-.294-1.848 0L2.26 5.31c-.508.293-.923 1.013-.923 1.6v10.18c0 .294.104.62.271.91.167.29.398.543.652.69l8.816 5.09c.508.293 1.34.293 1.848 0l8.816-5.09c.254-.147.485-.4.652-.69.167-.29.27-.616.27-.91V6.91c.003-.294-.1-.62-.268-.91zM12 19.11c-3.92 0-7.109-3.19-7.109-7.11 0-3.92 3.19-7.11 7.11-7.11a7.133 7.133 0 016.156 3.553l-3.076 1.78a3.567 3.567 0 00-3.08-1.78A3.56 3.56 0 008.444 12 3.56 3.56 0 0012 15.555a3.57 3.57 0 003.08-1.778l3.078 1.78A7.135 7.135 0 0112 19.11zm7.11-6.715h-.79v.79h-.79v-.79h-.79v-.79h.79v-.79h.79v.79h.79zm2.962 0h-.79v.79h-.79v-.79h-.79v-.79h.79v-.79h.79v.79h.79z",
+  C: "M16.5921 9.1962s-.354-3.298-3.627-3.39c-3.2741-.09-4.9552 2.474-4.9552 6.14 0 3.6651 1.858 6.5972 5.0451 6.5972 3.184 0 3.5381-3.665 3.5381-3.665l6.1041.365s.36 3.31-2.196 5.836c-2.552 2.5241-5.6901 2.9371-7.8762 2.9201-2.19-.017-5.2261.034-8.1602-2.97-2.938-3.0101-3.436-5.9302-3.436-8.8002 0-2.8701.556-6.6702 4.047-9.5502C7.444.72 9.849 0 12.254 0c10.0422 0 10.7172 9.2602 10.7172 9.2602z",
+  "C#": "M12 0A12 12 0 000 12a12 12 0 0012 12 12 12 0 0012-12A12 12 0 0012 0zM9.426 7.12a5.55 5.55 0 011.985.38v1.181a4.5 4.5 0 00-2.25-.566 3.439 3.439 0 00-2.625 1.087 4.099 4.099 0 00-1.012 2.906 3.9 3.9 0 00.945 2.754 3.217 3.217 0 002.482 1.023 4.657 4.657 0 002.464-.634l-.004 1.08a5.543 5.543 0 01-2.625.555 4.211 4.211 0 01-3.228-1.297 4.793 4.793 0 01-1.212-3.409 5.021 5.021 0 011.365-3.663 4.631 4.631 0 013.473-1.392 5.55 5.55 0 01.12-.004 5.55 5.55 0 01.122 0zm5.863.155h.836l-.555 2.652h1.661l.567-2.652h.81l-.555 2.652 1.732-.004-.15.697H17.91l-.412 1.98h1.852l-.176.698h-1.816l-.58 2.625h-.83l.567-2.625h-1.65l-.555 2.625h-.81l.555-2.625h-1.74l.131-.698h1.748l.401-1.976h-1.826l.138-.697h1.826zm.142 3.345L15 12.6h1.673l.423-1.98z",
+  Go: "M1.811 10.231c-.047 0-.058-.023-.035-.059l.246-.315c.023-.035.081-.058.128-.058h4.172c.046 0 .058.035.035.07l-.199.303c-.023.036-.082.07-.117.07zM.047 11.306c-.047 0-.059-.023-.035-.058l.245-.316c.023-.035.082-.058.129-.058h5.328c.047 0 .07.035.058.07l-.093.28c-.012.047-.058.07-.105.07zm2.828 1.075c-.047 0-.059-.035-.035-.07l.163-.292c.023-.035.07-.07.117-.07h2.337c.047 0 .07.035.07.082l-.023.28c0 .047-.047.082-.082.082zm12.129-2.36c-.736.187-1.239.327-1.963.514-.176.046-.187.058-.34-.117-.174-.199-.303-.327-.548-.444-.737-.362-1.45-.257-2.115.175-.795.514-1.204 1.274-1.192 2.22.011.935.654 1.706 1.577 1.835.795.105 1.46-.175 1.987-.77.105-.13.198-.27.315-.434H10.47c-.245 0-.304-.152-.222-.35.152-.362.432-.97.596-1.274a.315.315 0 01.292-.187h4.253c-.023.316-.023.631-.07.947a4.983 4.983 0 01-.958 2.29c-.841 1.11-1.94 1.8-3.33 1.986-1.145.152-2.209-.07-3.143-.77-.865-.655-1.356-1.52-1.484-2.595-.152-1.274.222-2.419.993-3.424.83-1.086 1.928-1.776 3.272-2.02 1.098-.2 2.15-.07 3.096.571.62.41 1.063.97 1.356 1.648.07.105.023.164-.117.2m3.868 6.461c-1.064-.024-2.034-.328-2.852-1.029a3.665 3.665 0 01-1.262-2.255c-.21-1.32.152-2.489.947-3.529.853-1.122 1.881-1.706 3.272-1.95 1.192-.21 2.314-.095 3.33.595.923.63 1.496 1.484 1.648 2.605.198 1.578-.257 2.863-1.344 3.962-.771.783-1.718 1.273-2.805 1.495-.315.06-.63.07-.934.106zm2.78-4.72c-.011-.153-.011-.27-.034-.387-.21-1.157-1.274-1.81-2.384-1.554-1.087.245-1.788.935-2.045 2.033-.21.912.234 1.835 1.075 2.21.643.28 1.285.244 1.905-.07.923-.48 1.425-1.228 1.484-2.233z",
+  // https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white
+  Python: "M11.858 0c-.978.005-1.913.088-2.736.234C6.7.662 6.26 1.558 6.26 3.21v2.182h5.725v.727H4.111c-1.664 0-3.121 1-3.577 2.903-.526 2.181-.549 3.542 0 5.82.407 1.694 1.379 2.902 3.043 2.902h1.969v-2.616c0-1.89 1.635-3.557 3.576-3.557h5.72c1.591 0 2.862-1.31 2.862-2.91v-5.45c0-1.553-1.309-2.718-2.863-2.977A18 18 0 0 0 11.858 0M8.762 1.755c.591 0 1.074.491 1.074 1.095 0 .601-.483 1.087-1.074 1.087A1.08 1.08 0 0 1 7.688 2.85c0-.604.48-1.095 1.074-1.095m9.656 4.364v2.543c0 1.971-1.671 3.63-3.577 3.63H9.122c-1.566 0-2.862 1.34-2.862 2.91v5.452c0 1.551 1.349 2.464 2.862 2.91 1.813.532 3.55.628 5.72 0 1.44-.418 2.862-1.258 2.862-2.91V18.47h-5.719v-.727h8.582c1.664 0 2.284-1.16 2.862-2.903.598-1.793.573-3.518 0-5.819-.41-1.656-1.196-2.903-2.862-2.903zm-3.216 13.807a1.08 1.08 0 0 1 1.074 1.088c0 .604-.48 1.094-1.074 1.094-.592 0-1.075-.49-1.075-1.094 0-.601.483-1.088 1.075-1.088",
+  JavaScript: "M0 0h24v24H0V0zm22.034 18.276c-.175-1.095-.888-2.015-3.003-2.873-.736-.345-1.554-.585-1.797-1.14-.091-.33-.105-.51-.046-.705.15-.646.915-.84 1.515-.66.39.12.75.42.976.9 1.034-.676 1.034-.676 1.755-1.125-.27-.42-.404-.601-.586-.78-.63-.705-1.469-1.065-2.834-1.034l-.705.089c-.676.165-1.32.525-1.71 1.005-1.14 1.291-.811 3.541.569 4.471 1.365 1.02 3.361 1.244 3.616 2.205.24 1.17-.87 1.545-1.966 1.41-.811-.18-1.26-.586-1.755-1.336l-1.83 1.051c.21.48.45.689.81 1.109 1.74 1.756 6.09 1.666 6.871-1.004.029-.09.24-.705.074-1.65l.046.067zm-8.983-7.245h-2.248c0 1.938-.009 3.864-.009 5.805 0 1.232.063 2.363-.138 2.711-.33.689-1.18.601-1.566.48-.396-.196-.597-.466-.83-.855-.063-.105-.11-.196-.127-.196l-1.825 1.125c.305.63.75 1.172 1.324 1.517.855.51 2.004.675 3.207.405.783-.226 1.458-.691 1.811-1.411.51-.93.402-2.07.397-3.346.012-2.054 0-4.109 0-6.179l.004-.056z",
+  TypeScript: "M1.125 0C.502 0 0 .502 0 1.125v21.75C0 23.498.502 24 1.125 24h21.75c.623 0 1.125-.502 1.125-1.125V1.125C24 .502 23.498 0 22.875 0zm17.363 9.75c.612 0 1.154.037 1.627.111a6.38 6.38 0 0 1 1.306.34v2.458a3.95 3.95 0 0 0-.643-.361 5.093 5.093 0 0 0-.717-.26 5.453 5.453 0 0 0-1.426-.2c-.3 0-.573.028-.819.086a2.1 2.1 0 0 0-.623.242c-.17.104-.3.229-.393.374a.888.888 0 0 0-.14.49c0 .196.053.373.156.529.104.156.252.304.443.444s.423.276.696.41c.273.135.582.274.926.416.47.197.892.407 1.266.628.374.222.695.473.963.753.268.279.472.598.614.957.142.359.214.776.214 1.253 0 .657-.125 1.21-.373 1.656a3.033 3.033 0 0 1-1.012 1.085 4.38 4.38 0 0 1-1.487.596c-.566.12-1.163.18-1.79.18a9.916 9.916 0 0 1-1.84-.164 5.544 5.544 0 0 1-1.512-.493v-2.63a5.033 5.033 0 0 0 3.237 1.2c.333 0 .624-.03.872-.09.249-.06.456-.144.623-.25.166-.108.29-.234.373-.38a1.023 1.023 0 0 0-.074-1.089 2.12 2.12 0 0 0-.537-.5 5.597 5.597 0 0 0-.807-.444 27.72 27.72 0 0 0-1.007-.436c-.918-.383-1.602-.852-2.053-1.405-.45-.553-.676-1.222-.676-2.005 0-.614.123-1.141.369-1.582.246-.441.58-.804 1.004-1.089a4.494 4.494 0 0 1 1.47-.629 7.536 7.536 0 0 1 1.77-.201zm-15.113.188h9.563v2.166H9.506v9.646H6.789v-9.646H3.375z",
+  Rust: "M23.8346 11.7033l-1.0073-.6236a13.7268 13.7268 0 00-.0283-.2936l.8656-.8069a.3483.3483 0 00-.1154-.578l-1.1066-.414a8.4958 8.4958 0 00-.087-.2856l.6904-.9587a.3462.3462 0 00-.2257-.5446l-1.1663-.1894a9.3574 9.3574 0 00-.1407-.2622l.49-1.0761a.3437.3437 0 00-.0274-.3361.3486.3486 0 00-.3006-.154l-1.1845.0416a6.7444 6.7444 0 00-.1873-.2268l.2723-1.153a.3472.3472 0 00-.417-.4172l-1.1532.2724a14.0183 14.0183 0 00-.2278-.1873l.0415-1.1845a.3442.3442 0 00-.49-.328l-1.076.491c-.0872-.0476-.1742-.0952-.2623-.1407l-.1903-1.1673A.3483.3483 0 0016.256.955l-.9597.6905a8.4867 8.4867 0 00-.2855-.086l-.414-1.1066a.3483.3483 0 00-.5781-.1154l-.8069.8666a9.2936 9.2936 0 00-.2936-.0284L12.2946.1683a.3462.3462 0 00-.5892 0l-.6236 1.0073a13.7383 13.7383 0 00-.2936.0284L9.9803.3374a.3462.3462 0 00-.578.1154l-.4141 1.1065c-.0962.0274-.1903.0567-.2855.086L7.744.955a.3483.3483 0 00-.5447.2258L7.009 2.348a9.3574 9.3574 0 00-.2622.1407l-1.0762-.491a.3462.3462 0 00-.49.328l.0416 1.1845a7.9826 7.9826 0 00-.2278.1873L3.8413 3.425a.3472.3472 0 00-.4171.4171l.2713 1.1531c-.0628.075-.1255.1509-.1863.2268l-1.1845-.0415a.3462.3462 0 00-.328.49l.491 1.0761a9.167 9.167 0 00-.1407.2622l-1.1662.1894a.3483.3483 0 00-.2258.5446l.6904.9587a13.303 13.303 0 00-.087.2855l-1.1065.414a.3483.3483 0 00-.1155.5781l.8656.807a9.2936 9.2936 0 00-.0283.2935l-1.0073.6236a.3442.3442 0 000 .5892l1.0073.6236c.008.0982.0182.1964.0283.2936l-.8656.8079a.3462.3462 0 00.1155.578l1.1065.4141c.0273.0962.0567.1914.087.2855l-.6904.9587a.3452.3452 0 00.2268.5447l1.1662.1893c.0456.088.0922.1751.1408.2622l-.491 1.0762a.3462.3462 0 00.328.49l1.1834-.0415c.0618.0769.1235.1528.1873.2277l-.2713 1.1541a.3462.3462 0 00.4171.4161l1.153-.2713c.075.0638.151.1255.2279.1863l-.0415 1.1845a.3442.3442 0 00.49.327l1.0761-.49c.087.0486.1741.0951.2622.1407l.1903 1.1662a.3483.3483 0 00.5447.2268l.9587-.6904a9.299 9.299 0 00.2855.087l.414 1.1066a.3452.3452 0 00.5781.1154l.8079-.8656c.0972.0111.1954.0203.2936.0294l.6236 1.0073a.3472.3472 0 00.5892 0l.6236-1.0073c.0982-.0091.1964-.0183.2936-.0294l.8069.8656a.3483.3483 0 00.578-.1154l.4141-1.1066a8.4626 8.4626 0 00.2855-.087l.9587.6904a.3452.3452 0 00.5447-.2268l.1903-1.1662c.088-.0456.1751-.0931.2622-.1407l1.0762.49a.3472.3472 0 00.49-.327l-.0415-1.1845a6.7267 6.7267 0 00.2267-.1863l1.1531.2713a.3472.3472 0 00.4171-.416l-.2713-1.1542c.0628-.0749.1255-.1508.1863-.2278l1.1845.0415a.3442.3442 0 00.328-.49l-.49-1.076c.0475-.0872.0951-.1742.1407-.2623l1.1662-.1893a.3483.3483 0 00.2258-.5447l-.6904-.9587.087-.2855 1.1066-.414a.3462.3462 0 00.1154-.5781l-.8656-.8079c.0101-.0972.0202-.1954.0283-.2936l1.0073-.6236a.3442.3442 0 000-.5892zm-6.7413 8.3551a.7138.7138 0 01.2986-1.396.714.714 0 11-.2997 1.396zm-.3422-2.3142a.649.649 0 00-.7715.5l-.3573 1.6685c-1.1035.501-2.3285.7795-3.6193.7795a8.7368 8.7368 0 01-3.6951-.814l-.3574-1.6684a.648.648 0 00-.7714-.499l-1.473.3158a8.7216 8.7216 0 01-.7613-.898h7.1676c.081 0 .1356-.0141.1356-.088v-2.536c0-.074-.0536-.0881-.1356-.0881h-2.0966v-1.6077h2.2677c.2065 0 1.1065.0587 1.394 1.2088.0901.3533.2875 1.5044.4232 1.8729.1346.413.6833 1.2381 1.2685 1.2381h3.5716a.7492.7492 0 00.1296-.0131 8.7874 8.7874 0 01-.8119.9526zM6.8369 20.024a.714.714 0 11-.2997-1.396.714.714 0 01.2997 1.396zM4.1177 8.9972a.7137.7137 0 11-1.304.5791.7137.7137 0 011.304-.579zm-.8352 1.9813l1.5347-.6824a.65.65 0 00.33-.8585l-.3158-.7147h1.2432v5.6025H3.5669a8.7753 8.7753 0 01-.2834-3.348zm6.7343-.5437V8.7836h2.9601c.153 0 1.0792.1772 1.0792.8697 0 .575-.7107.7815-1.2948.7815zm10.7574 1.4862c0 .2187-.008.4363-.0243.651h-.9c-.09 0-.1265.0586-.1265.1477v.413c0 .973-.5487 1.1846-1.0296 1.2382-.4576.0517-.9648-.1913-1.0275-.4717-.2704-1.5186-.7198-1.8436-1.4305-2.4034.8817-.5599 1.799-1.386 1.799-2.4915 0-1.1936-.819-1.9458-1.3769-2.3153-.7825-.5163-1.6491-.6195-1.883-.6195H5.4682a8.7651 8.7651 0 014.907-2.7699l1.0974 1.151a.648.648 0 00.9182.0213l1.227-1.1743a8.7753 8.7753 0 016.0044 4.2762l-.8403 1.8982a.652.652 0 00.33.8585l1.6178.7188c.0283.2875.0425.577.0425.8717zm-9.3006-9.5993a.7128.7128 0 11.984 1.0316.7137.7137 0 01-.984-1.0316zm8.3389 6.71a.7107.7107 0 01.9395-.3625.7137.7137 0 11-.9405.3635z",
+  Java: "M8.851 18.56s-.917.534.653.714c1.902.218 2.874.187 4.969-.211 0 0 .552.346 1.321.646-4.699 2.013-10.633-.118-6.943-1.149M8.276 15.933s-1.028.761.542.924c2.032.209 3.636.227 6.413-.308 0 0 .384.389.987.602-5.679 1.661-12.007.13-7.942-1.218M13.116 11.475c1.158 1.333-.304 2.533-.304 2.533s2.939-1.518 1.589-3.418c-1.261-1.772-2.228-2.652 3.007-5.688 0-.001-8.216 2.051-4.292 6.573M19.33 20.504s.679.559-.747.991c-2.712.822-11.288 1.069-13.669.033-.856-.373.75-.89 1.254-.998.527-.114.828-.093.828-.093-.953-.671-6.156 1.317-2.643 1.887 9.58 1.553 17.462-.7 14.977-1.82M9.292 13.21s-4.362 1.036-1.544 1.412c1.189.159 3.561.123 5.77-.062 1.806-.152 3.618-.477 3.618-.477s-.637.272-1.098.587c-4.429 1.165-12.986.623-10.522-.568 2.082-1.006 3.776-.892 3.776-.892M17.116 17.584c4.503-2.34 2.421-4.589.968-4.285-.355.074-.515.138-.515.138s.132-.207.385-.297c2.875-1.011 5.086 2.981-.928 4.562 0-.001.07-.062.09-.118M14.401 0s2.494 2.494-2.365 6.33c-3.896 3.077-.888 4.832-.001 6.836-2.274-2.053-3.943-3.858-2.824-5.539 1.644-2.469 6.197-3.665 5.19-7.627M9.734 23.924c4.322.277 10.959-.153 11.116-2.198 0 0-.302.775-3.572 1.391-3.688.694-8.239.613-10.937.168 0-.001.553.457 3.393.639",
+  Kotlin: "M24 24H0V0h24L12 12Z",
+  Lua: "M.38 10.377l-.272-.037c-.048.344-.082.695-.101 1.041l.275.016c.018-.34.051-.682.098-1.02zM4.136 3.289l-.184-.205c-.258.232-.509.48-.746.734l.202.188c.231-.248.476-.49.728-.717zM5.769 2.059l-.146-.235c-.296.186-.586.385-.863.594l.166.219c.27-.203.554-.399.843-.578zM1.824 18.369c.185.297.384.586.593.863l.22-.164c-.205-.271-.399-.555-.58-.844l-.233.145zM1.127 16.402l-.255.104c.129.318.274.635.431.943l.005.01.245-.125-.005-.01c-.153-.301-.295-.611-.421-.922zM.298 9.309l.269.063c.076-.332.168-.664.272-.986l-.261-.087c-.108.332-.202.672-.28 1.01zM.274 12.42l-.275.01c.012.348.04.699.083 1.043l.273-.033c-.042-.336-.069-.68-.081-1.02zM.256 14.506c.073.34.162.682.264 1.014l.263-.08c-.1-.326-.187-.658-.258-.99l-.269.056zM11.573.275L11.563 0c-.348.012-.699.039-1.044.082l.034.273c.338-.041.68-.068 1.02-.08zM23.221 8.566c.1.326.186.66.256.992l.27-.059c-.072-.34-.16-.682-.262-1.014l-.264.081zM17.621 1.389c-.309-.164-.627-.314-.947-.449l-.107.252c.314.133.625.281.926.439l.128-.242zM15.693.572c-.332-.105-.67-.199-1.01-.277l-.063.268c.332.076.664.168.988.273l.085-.264zM6.674 1.545c.298-.15.606-.291.916-.418L7.486.873c-.317.127-.632.272-.937.428l-.015.008.125.244.015-.008zM23.727 11.588l.275-.01a11.797 11.797 0 0 0-.082-1.045l-.273.033c.041.338.068.682.08 1.022zM13.654.105c-.346-.047-.696-.08-1.043-.098l-.014.273c.339.018.683.051 1.019.098l.038-.273zM9.544.527l-.058-.27c-.34.072-.681.16-1.014.264l.081.262c.325-.099.659-.185.991-.256zM1.921 5.469l.231.15c.185-.285.384-.566.592-.834l-.217-.17c-.213.276-.417.563-.606.854zM.943 7.318l.253.107c.132-.313.28-.625.439-.924l-.243-.128c-.163.307-.314.625-.449.945zM18.223 21.943l.145.234c.295-.186.586-.385.863-.594l-.164-.219c-.272.204-.557.4-.844.579zM21.248 19.219l.217.17c.215-.273.418-.561.607-.854l-.23-.148c-.186.285-.385.564-.594.832zM19.855 20.715l.184.203c.258-.23.51-.479.746-.732l-.201-.188c-.23.248-.477.488-.729.717zM22.359 17.504l.244.129c.162-.307.314-.625.449-.945l-.254-.107a11.27 11.27 0 0 1-.439.923zM23.617 13.629l.273.039c.049-.346.082-.695.102-1.043l-.275-.014c-.018.338-.051.682-.1 1.018zM23.156 15.621l.264.086c.107-.332.201-.67.279-1.01l-.268-.063c-.077.333-.169.665-.275.987zM22.453 6.672c.154.303.297.617.424.932l.256-.104c-.131-.322-.277-.643-.436-.953l-.244.125zM8.296 23.418c.331.107.67.201 1.009.279l.062-.268c-.331-.076-.663-.168-.986-.273l-.085.262zM10.335 23.889c.345.049.696.082 1.043.102l.014-.275c-.339-.018-.682-.051-1.019-.098l-.038.271zM17.326 22.449c-.303.154-.613.297-.926.424l.104.256c.318-.131.639-.275.947-.434l.004-.002-.123-.246-.006.002zM4.613 21.467c.274.213.562.418.854.605l.149-.23c-.285-.184-.565-.385-.833-.592l-.17.217zM12.417 23.725l.009.275c.348-.014.699-.041 1.045-.084l-.035-.271c-.336.041-.68.068-1.019.08zM6.37 22.604c.307.162.625.314.946.449l.107-.254c-.313-.133-.624-.279-.924-.439l-.129.244zM3.083 20.041c.233.258.48.51.734.746l.188-.201c-.249-.23-.49-.477-.717-.729l-.205.184zM14.445 23.475l.059.27c.34-.074.68-.162 1.014-.266l-.082-.262c-.325.099-.659.185-.991.258zM21.18.129A2.689 2.689 0 1 0 21.18 5.507 2.689 2.689 0 1 0 21.18.129zM15.324 15.447c0 .471.314.66.852.66.67 0 1.297-.396 1.297-1.016v-.645c-.23.107-.379.141-1.107.24-.735.109-1.042.306-1.042.761zM12 2.818c-5.07 0-9.18 4.109-9.18 9.18 0 5.068 4.11 9.18 9.18 9.18 5.07 0 9.18-4.111 9.18-9.18 0-5.07-4.11-9.18-9.18-9.18zm-2.487 13.77H5.771v-6.023h.769v5.346h2.974v.677zm4.13 0h-.619v-.67c-.405.57-.811.793-1.446.793-.843 0-1.38-.463-1.38-1.182v-3.271h.686v3c0 .52.347.85.893.85.719 0 1.181-.578 1.181-1.461v-2.389h.686v4.33zm-.53-8.393c0-1.484 1.205-2.689 2.689-2.689s2.688 1.205 2.688 2.689-1.203 2.688-2.688 2.688-2.689-1.203-2.689-2.688zm5.567 7.856v.52c-.223.059-.33.074-.471.074-.34 0-.637-.238-.711-.57-.381.406-.918.637-1.471.637-.877 0-1.422-.463-1.422-1.248 0-.527.256-.916.76-1.123.266-.107.414-.141 1.389-.264.545-.066.719-.191.719-.48v-.182c0-.412-.348-.645-.967-.645-.645 0-.957.24-1.016.77h-.693c.041-1 .686-1.404 1.734-1.404 1.066 0 1.627.412 1.627 1.182v2.412c0 .215.133.338.373.338.041-.002.074-.002.149-.017z",
+  Swift: "M7.508 0c-.287 0-.573 0-.86.002-.241.002-.483.003-.724.01-.132.003-.263.009-.395.015A9.154 9.154 0 0 0 4.348.15 5.492 5.492 0 0 0 2.85.645 5.04 5.04 0 0 0 .645 2.848c-.245.48-.4.972-.495 1.5-.093.52-.122 1.05-.136 1.576a35.2 35.2 0 0 0-.012.724C0 6.935 0 7.221 0 7.508v8.984c0 .287 0 .575.002.862.002.24.005.481.012.722.014.526.043 1.057.136 1.576.095.528.25 1.02.495 1.5a5.03 5.03 0 0 0 2.205 2.203c.48.244.97.4 1.498.495.52.093 1.05.124 1.576.138.241.007.483.009.724.01.287.002.573.002.86.002h8.984c.287 0 .573 0 .86-.002.241-.001.483-.003.724-.01a10.523 10.523 0 0 0 1.578-.138 5.322 5.322 0 0 0 1.498-.495 5.035 5.035 0 0 0 2.203-2.203c.245-.48.4-.972.495-1.5.093-.52.124-1.05.138-1.576.007-.241.009-.481.01-.722.002-.287.002-.575.002-.862V7.508c0-.287 0-.573-.002-.86a33.662 33.662 0 0 0-.01-.724 10.5 10.5 0 0 0-.138-1.576 5.328 5.328 0 0 0-.495-1.5A5.039 5.039 0 0 0 21.152.645 5.32 5.32 0 0 0 19.654.15a10.493 10.493 0 0 0-1.578-.138 34.98 34.98 0 0 0-.722-.01C17.067 0 16.779 0 16.492 0H7.508zm6.035 3.41c4.114 2.47 6.545 7.162 5.549 11.131-.024.093-.05.181-.076.272l.002.001c2.062 2.538 1.5 5.258 1.236 4.745-1.072-2.086-3.066-1.568-4.088-1.043a6.803 6.803 0 0 1-.281.158l-.02.012-.002.002c-2.115 1.123-4.957 1.205-7.812-.022a12.568 12.568 0 0 1-5.64-4.838c.649.48 1.35.902 2.097 1.252 3.019 1.414 6.051 1.311 8.197-.002C9.651 12.73 7.101 9.67 5.146 7.191a10.628 10.628 0 0 1-1.005-1.384c2.34 2.142 6.038 4.83 7.365 5.576C8.69 8.408 6.208 4.743 6.324 4.86c4.436 4.47 8.528 6.996 8.528 6.996.154.085.27.154.36.213.085-.215.16-.437.224-.668.708-2.588-.09-5.548-1.893-7.992z",
+  Dart: "M4.105 4.105S9.158 1.58 11.684.316a3.079 3.079 0 0 1 1.481-.315c.766.047 1.677.788 1.677.788L24 9.948v9.789h-4.263V24H9.789l-9-9C.303 14.5 0 13.795 0 13.105c0-.319.18-.818.316-1.105l3.789-7.895zm.679.679v11.787c.002.543.021 1.024.498 1.508L10.204 23h8.533v-4.263L4.784 4.784zm12.055-.678c-.899-.896-1.809-1.78-2.74-2.643-.302-.267-.567-.468-1.07-.462-.37.014-.87.195-.87.195L6.341 4.105l10.498.001z"
+};
+var pipelineIcon = "M15.014 3.713a18.383 18.383 0 0 0-1.626.084c-.816.082-1.714.245-2.53.408l.57 6.368.246 1.96.654 6.857 1.55-.083 1.796-.162v-.082l-.408-4.081v-.573a19.201 19.201 0 0 0 2.04-.408 10.164 10.164 0 0 0 1.633-.816 5.257 5.257 0 0 0 1.714-2.041 6.53 6.53 0 0 0 .409-2.774 4.751 4.751 0 0 0-2.858-4.082 7.347 7.347 0 0 0-2.694-.572 18.383 18.383 0 0 0-.496-.003zm-10.775.98a18.383 18.383 0 0 0-1.626.085A14.026 14.026 0 0 0 0 5.105l.572 6.366.163 1.96.654 6.857 1.551-.082 1.795-.164-.327-4.081v-.571a19.197 19.197 0 0 0 2.041-.408 10.164 10.164 0 0 0 1.633-.817 5.257 5.257 0 0 0 1.714-2.04 5.967 5.967 0 0 0 .408-2.695A4.653 4.653 0 0 0 7.43 5.267a7.347 7.347 0 0 0-2.695-.57 18.383 18.383 0 0 0-.496-.004zM15.1 6.731a1.233 1.233 0 0 1 .085.006 3.265 3.265 0 0 1 1.468.325 2.065 2.065 0 0 1 1.062 1.633 2.596 2.596 0 0 1-.164 1.143 1.861 1.861 0 0 1-.571.817 2.449 2.449 0 0 1-1.306.572 1.78 1.78 0 0 1-.653.081l-.409-4.49a1.233 1.233 0 0 1 .488-.087zm-10.942.98a1.233 1.233 0 0 1 .17.005 3.265 3.265 0 0 1 1.47.327 2.065 2.065 0 0 1 1.06 1.633 4.947 4.947 0 0 1-.163 1.143 1.861 1.861 0 0 1-.573.816 2.449 2.449 0 0 1-1.305.57 1.78 1.78 0 0 1-.653.082l-.408-4.49a1.233 1.233 0 0 1 .402-.086zm17.801 7.27A2.04 2.04 0 1 0 24 17.023a2.04 2.04 0 0 0-2.04-2.04z";
 
 // src/render.js
 var categories = {
@@ -8683,7 +9040,47 @@ var clean = (value) => String(value).replace(/[\u0000-\u001f\u007f-\u009f\u202a-
 var xml = (value) => clean(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 var md = (value) => xml(value).replace(/[\\|*_~@!\x60[\]()#]/g, (c) => "&#" + c.charCodeAt(0) + ";");
 var qty = (n) => n.toLocaleString("en-US");
-var profile = (r) => [r.profile.resource, r.profile.controller].filter(Boolean).join(" / ") || "默认目录";
+var combinationName = (c) => [c.resource, c.inferredRoot, c.controller].filter(Boolean).join(" / ") || "默认目录";
+function profile(r) {
+  const { filters, combinations } = r.profile;
+  if (!combinations || !filters) return combinationName(r.profile);
+  const n = combinations.length;
+  if (filters.resource && filters.controller) return combinationName(filters);
+  if (filters.resource) return `资源 ${filters.resource} · 全部兼容控制器（${n} 组）`;
+  if (filters.controller) return `控制器 ${filters.controller} · 全部兼容资源（${n} 组）`;
+  if (combinations[0]?.inferredRoot) return `全部推断目录 · ${n} 组`;
+  if (n === 1 && !combinations[0].resource && !combinations[0].controller) return "默认目录";
+  return `全部兼容组合 · ${n} 组`;
+}
+var scopeNote = "各组合分别分析，共用任务只计一次。纯 Pipeline 和 Pipeline 主导合并为 Pipeline 主导，Agent 侧同理。其他主流程分歧列为待确认。";
+var scopeIds = (ids) => "组合 " + ids.map((id) => id + 1).join("、");
+function evidenceScope(task2, record2) {
+  return record2.profileIds?.length < task2.profileIds?.length ? " · " + scopeIds(record2.profileIds) : "";
+}
+function taskScope(r, t, short = false) {
+  if (!t.profileIds) return "";
+  const n = r.profile.combinations.length;
+  if (t.profileIds.length === n) return "全部组合";
+  return short ? `适用 ${t.profileIds.length}/${n} 组` : scopeIds(t.profileIds);
+}
+function scopeLines(r) {
+  const combos = r.profile.combinations ?? [];
+  const lines3 = ["分析范围　" + md(profile(r)), ""];
+  if (combos.length > 1)
+    lines3.push(
+      "<details><summary>查看组合及任务数</summary>",
+      "",
+      ...combos.map((c, i2) => `${i2 + 1}. ${md(combinationName(c))} · ${c.taskCount} 个任务`),
+      "",
+      scopeNote,
+      "",
+      "</details>",
+      ""
+    );
+  else if (combos.length && profile(r) !== combinationName(combos[0]))
+    lines3[0] += "（" + md(combinationName(combos[0])) + "）";
+  return lines3;
+}
 var coverage = (r) => r.assessed + "/" + r.graph.tasks.length;
 var classes = {
   pipeline: ["Pipeline 独立", "#007d71"],
@@ -8692,6 +9089,24 @@ var classes = {
   single: ["单步", "#8462a1"],
   unknown: ["待确认", "#8a9bac"]
 };
+var entryLabels = {
+  pipeline: "Pipeline",
+  agent: "Agent",
+  joint: "双方",
+  single: "单步",
+  unknown: "待确认"
+};
+var callbackLabels = { confirmed: "已定位回调", unresolved: "回调待确认", none: "未见回调" };
+function variantText(v) {
+  return [
+    scopeIds(v.profileIds),
+    labels[v.kind],
+    "全路径 " + classes[v.classification][0],
+    "入口 " + entryLabels[v.firstDecision],
+    callbackLabels[v.callback],
+    "内置占比 " + percent(v.builtinShare)
+  ].join(" · ");
+}
 var operationLabels = {
   task: "子任务",
   postTask: "投递任务",
@@ -8706,15 +9121,15 @@ var operationLabels = {
   notify: "通知"
 };
 var fractions = (x) => x.total ? x.resolved + "/" + x.total : "—";
-var overview = (b) => b ? [
-  "主要由 Pipeline 实现 " + percent(b.mainFlows.share) + "（" + b.mainFlows.pipeline + "/" + b.total + "） · 将待确认全部计入时上限 " + percent(b.mainFlows.upper) + " · 主要由 Agent 实现 " + percent(b.mainFlows.agentShare),
+var overview = (b, { includePartial = true } = {}) => b ? [
+  "主要由 Pipeline 实现 " + percent(b.mainFlows.share) + "（" + b.mainFlows.pipeline + "/" + b.total + "）" + (b.mainFlows.counts.unknown ? " · 将待确认全部计入时上限 " + percent(b.mainFlows.upper) : "") + " · 主要由 Agent 实现 " + percent(b.mainFlows.agentShare),
   Object.entries(labels).map(([k, label]) => label + " " + b.mainFlows.counts[k]).join("  ·  "),
   "Agent 调回 Pipeline 的任务 " + b.callbacks.confirmed + "/" + b.total + "  ·  未见 " + b.callbacks.none + "  ·  未能确认 " + b.callbacks.unresolved,
   "只见内置操作 " + b.operationMix.builtinOnly + "  ·  内置和外部都有 " + b.operationMix.mixed + "  ·  只见外部操作 " + b.operationMix.externalOnly + "  ·  证据不足 " + b.operationMix.unknown,
   "识别和动作中使用内置能力的比例 " + percent(b.builtinShare) + "（按 " + b.assessed + " 个任务等权平均）",
-  "注册匹配 " + fractions(b.coverage.registrations) + "  ·  动态调用点解析 " + fractions(b.coverage.dynamicSites) + "  ·  改图参数解析 " + fractions(b.coverage.mutationSites) + "  ·  信息不全 " + b.partial + " 个任务"
+  "注册匹配 " + fractions(b.coverage.registrations) + "  ·  动态调用点解析 " + fractions(b.coverage.dynamicSites) + "  ·  改图参数解析 " + fractions(b.coverage.mutationSites) + (includePartial ? `  ·  信息不全 ${b.partial} 个任务` : "")
 ] : [];
-function bridgeReport(b) {
+function bridgeReport(b, r) {
   if (!b) return [];
   const lines3 = [
     "### 自动化任务是怎么实现的？",
@@ -8725,7 +9140,7 @@ function bridgeReport(b) {
     "| ---: | ---: | ---: | ---: | ---: | ---: |",
     "| " + Object.keys(labels).map((k) => b.mainFlows.counts[k]).join(" | ") + " |",
     "",
-    "共 " + b.total + " 个任务。纯 Pipeline 和 Pipeline 主导计入分子。混合实现和待确认保留在分母中。仅见单步 " + b.mainFlows.single + " 个。上限只考虑待确认项。",
+    "共 " + b.total + " 个任务。纯 Pipeline 和 Pipeline 主导计入分子。混合实现和待确认保留在分母中。仅见单步 " + b.mainFlows.single + " 个。" + (b.mainFlows.counts.unknown ? "上限只考虑待确认项。" : ""),
     "",
     ...overview(b).slice(2).flatMap((v) => [v, ""]),
     "Agent 启动子任务的有 " + b.callbackModes.task + " 个，调用单独识别的有 " + b.callbackModes.recognition + " 个，调用单独动作的有 " + b.callbackModes.action + " 个。可重叠。通知和改配置不计入回调。",
@@ -8736,19 +9151,20 @@ function bridgeReport(b) {
     "",
     "| 任务 | 主流程 | Agent 调回了什么 | 新增节点 | 内置 / 外部 / 直接 | 内置占比 | 未决项 |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: |",
-    ...b.tasks.map(
-      (t) => "| " + [
-        md(t.name),
-        labels[t.mainFlow.kind],
+    ...b.tasks.map((t) => {
+      const scope = taskScope(r, t, true);
+      return "| " + [
+        md(t.name) + (scope ? "<br><small>" + md(scope) + "</small>" : ""),
+        labels[t.mainFlow.kind] + (t.variants?.length > 1 ? "（组合有差异）" : ""),
         callbackText(t),
         t.additionalCount,
         [t.builtin, t.custom, t.direct].join(" / "),
         percent(t.builtinShare),
         t.diagnostics.length + t.profileIssues.length
-      ].join(" | ") + " |"
-    ),
+      ].join(" | ") + " |";
+    }),
     "",
-    "新增节点只统计相对于同一默认配置多找到的资源节点。内置占比按已发现的能力计算，未决项可能影响结果。",
+    "新增节点按任务比较展开前后的可达节点集合。各组合的能力去重后计算内置占比，未决项可能影响结果。",
     "",
     "<details><summary>全路径统计和逐任务证据</summary>",
     "",
@@ -8757,34 +9173,37 @@ function bridgeReport(b) {
     ""
   ];
   for (const t of b.tasks) {
-    lines3.push("#### " + md(t.name) + " · " + md(t.entry), "");
+    const scope = taskScope(r, t);
+    lines3.push("#### " + md(t.name) + " · " + md(t.entry) + (scope ? " · " + md(scope) : ""), "");
+    if (t.variants?.length > 1) for (const v of t.variants) lines3.push("- " + md(variantText(v)));
     lines3.push("- 主流程　" + md(t.mainFlow.explanation));
     for (const x of t.mainFlow.calls.slice(0, 3))
       lines3.push(
-        "- " + md(x.from) + " → " + md(x.component) + " → " + md(x.target) + (x.resume ? " → 返回 " + md(x.component) : "（异步投递）")
+        "- " + md(x.from) + " → " + md(x.component) + " → " + md(x.target) + (x.resume ? " → 返回 " + md(x.component) : "（异步投递）") + md(evidenceScope(t, x))
       );
     lines3.push("- 入口　" + md(t.firstDecision.explanation), "- 全路径　" + classes[t.classification][0]);
-    if (t.classification === "unknown" && !t.partial) lines3.push("- 尚无足够的有效操作或编排证据。");
+    if (t.classification === "unknown" && !t.partial && !(t.variants?.length > 1))
+      lines3.push("- 尚无足够的有效操作或编排证据。");
     if (t.pipelineEvidence.length)
       lines3.push(
-        "- Pipeline 跳转样例　" + t.pipelineEvidence.slice(0, 2).map((e) => md(e.from) + " → " + e.to.slice(0, 4).map(md).join("、")).join("　/　")
+        "- Pipeline 跳转样例　" + t.pipelineEvidence.slice(0, 2).map((e) => md(e.from) + " → " + e.to.slice(0, 4).map(md).join("、") + md(evidenceScope(t, e))).join("　/　")
       );
     if (t.agentEvidence.length)
       lines3.push("- Agent 控制证据　" + t.agentEvidence.slice(0, 6).map(md).join("、"));
-    const links = t.relationships.flatMap((r) => r.effects.map((e) => ({ r, e })));
+    const links = t.relationships.flatMap((r2) => r2.effects.map((e) => ({ r: r2, e })));
     const visible = links.filter(({ e }) => ["resolved", "routed", "notification"].includes(e.status)).sort((x, y) => Number(x.e.status === "notification") - Number(y.e.status === "notification"));
-    for (const { r, e } of visible.slice(0, 8)) {
+    for (const { r: r2, e } of visible.slice(0, 8)) {
       const suffix = e.candidates ? "（候选 " + e.candidates.length + "，当前可达 " + e.accepted.length + "）" : e.conditional ? "（条件路径）" : "";
       lines3.push(
-        "- " + md(r.pipelineNode) + " → " + md(r.name) + " → " + (e.status === "notification" ? "通知" : operationLabels[e.op] ?? md(e.op)) + " " + md(e.target) + suffix + " · " + md(e.file) + " L" + e.line
+        "- " + md(r2.pipelineNode) + " → " + md(r2.name) + " → " + (e.status === "notification" ? "通知" : operationLabels[e.op] ?? md(e.op)) + " " + md(e.target) + suffix + " · " + md(e.file) + " L" + e.line + md(evidenceScope(t, r2))
       );
     }
     if (!visible.length && !t.relationships.length && t.classification !== "unknown" && !t.pipelineEvidence.length)
       lines3.push("- 入口 " + md(t.entry) + "，只定位到一个操作步骤。");
     if (!visible.length && t.relationships.length) {
-      for (const r of t.relationships.slice(0, 3))
+      for (const r2 of t.relationships.slice(0, 3))
         lines3.push(
-          "- " + md(r.pipelineNode) + " → " + md(r.name ?? "未命名") + (r.registration ? " · " + md(r.registration.file) + " L" + r.registration.line : "")
+          "- " + md(r2.pipelineNode) + " → " + md(r2.name ?? "未命名") + (r2.registration ? " · " + md(r2.registration.file) + " L" + r2.registration.line : "") + md(evidenceScope(t, r2))
         );
     }
     for (const item of [...t.profileIssues, ...t.diagnostics].slice(0, 5)) lines3.push("- 未决　" + md(item));
@@ -8795,11 +9214,12 @@ function bridgeReport(b) {
   lines3.push("</details>", "", "### 仅按资源与默认选项统计", "");
   return lines3;
 }
-function textReport(r) {
+function textReport(r, options) {
   const { graph: g, sources: s } = r;
   return [
     clean(r.project) + "  ·  " + clean(profile(r)),
-    ...overview(r.agentBridge),
+    ...r.profile.combinations?.length > 1 ? ["按 PI 任务去重，共 " + g.tasks.length + " 项。"] : [],
+    ...overview(r.agentBridge, options),
     "资源图任务平均内置占比  " + percent(r.builtinShare) + "  ·  可判定 " + coverage(r),
     Object.entries(categories).map(([k, [label]]) => label + " " + r.kinds[k]).join("  ·  "),
     "可达节点  " + qty(g.reachableNodeCount) + "/" + qty(g.nodeCount) + "  ·  内置 " + qty(g.reachableBuiltinCount) + "  ·  外部 " + qty(g.reachableCustomCount) + "  ·  两者兼有 " + qty(g.reachableBothCount),
@@ -8812,10 +9232,11 @@ function markdownReport(r) {
   const lines3 = [
     "## " + md(r.project) + " · MaaPipelineStats",
     "",
-    ...bridgeReport(r.agentBridge),
+    ...scopeLines(r),
+    ...bridgeReport(r.agentBridge, r),
     "**资源图任务平均内置占比 " + percent(r.builtinShare) + "**　可判定 " + coverage(r) + "　|　**Pipeline 源码占比 " + percent(s.pipelineShare) + "**",
     "",
-    "当前组合为 " + md(profile(r)) + "，共选入 " + g.tasks.length + " / " + r.profile.totalTasks + " 个任务。静态分析读取了 " + r.profile.loadedFiles + " 份 Pipeline。源码体积统计覆盖所有纳入目录。",
+    "共选入 " + g.tasks.length + " / " + r.profile.totalTasks + " 个任务。静态分析读取了 " + r.profile.loadedFiles + " 份 Pipeline。源码体积统计覆盖所有纳入目录。",
     "",
     "| 仅内置 | 混合 | 仅外部 | 待确认 |",
     "| ---: | ---: | ---: | ---: |",
@@ -8855,7 +9276,9 @@ function markdownReport(r) {
     ""
   ];
   for (const task2 of g.tasks) {
-    lines3.push("- **" + md(task2.name) + "** → " + md(task2.entry) + "（" + md(task2.file) + "）");
+    lines3.push(
+      "- **" + md(task2.name) + "** → " + md(task2.entry) + "（" + md(task2.file) + "）" + (task2.profileIds ? " · " + md(taskScope(r, task2)) : "")
+    );
     for (const [key, label] of [
       ["builtin", "内置"],
       ["custom", "外部"]
@@ -8872,7 +9295,7 @@ function markdownReport(r) {
     "",
     "</details>",
     "",
-    "仅反映静态可达关系。仅展开可静态解析的默认配置和 Agent 调用，不能据此推断运行耗时、开发工作量或项目质量。",
+    "仅反映静态可达关系。只展开各组合中可静态解析的默认选项和 Agent 调用，不能据此推断运行耗时、开发工作量或项目质量。",
     ""
   );
   return lines3.join("\n");
@@ -8886,30 +9309,121 @@ function shorten(value, units) {
   }
   return str;
 }
+var flowColors = {
+  purePipeline: "#00675e",
+  pipelineLed: "#208462",
+  mixed: "#4869b6",
+  agentLed: "#b85619",
+  pureAgent: "#963e49",
+  unknown: "#64768a"
+};
+function distribution(r) {
+  const b = r.agentBridge;
+  const parts2 = b ? b.mainFlows.counts : r.kinds;
+  const total = r.graph.tasks.length;
+  const entries = Object.keys(b ? labels : categories).map((key) => {
+    const [label, color] = b ? [labels[key], flowColors[key]] : categories[key];
+    const count = parts2[key];
+    const labelWidth = Array.from(label, (c) => c.charCodeAt(0) > 127 ? 13 : 7).reduce((s, n) => s + n, 0);
+    return { label, color, count, labelWidth, countWidth: 16 + 8 * Math.max(2, String(count).length) };
+  });
+  const gap = 8;
+  const spare = (row3) => 696 - row3.reduce((sum, e) => sum + e.labelWidth + e.countWidth + gap, -gap);
+  const columns = spare(entries) < 10 * entries.length ? Math.ceil(entries.length / 2) : entries.length;
+  let x = 32;
+  const bars = entries.map(({ count, color }) => {
+    const width = total ? count / total * 696 : 0;
+    const bar = `<rect x="${x}" y="236" width="${width}" height="12" fill="${color}"/>`;
+    x += width;
+    return bar;
+  });
+  let y = 262;
+  for (let i2 = 0; i2 < entries.length; i2 += columns) {
+    const row3 = entries.slice(i2, i2 + columns);
+    const extra = spare(row3) / row3.length;
+    x = 32;
+    for (const { label, color, count, labelWidth, countWidth } of row3) {
+      const split = Math.round(x + labelWidth + extra) - Math.round(x);
+      const w = split + countWidth;
+      bars.push(`<g transform="translate(${Math.round(x)} ${y})">
+<rect width="${w}" height="24" rx="4" fill="#35495b"/><path fill="${color}" d="M${split} 0h${countWidth - 4}q4 0 4 4v16q0 4-4 4H${split}Z"/>
+<text class="tag" x="${split / 2}" y="16.5">${label}</text><text class="tag count" x="${split + countWidth / 2}" y="16.5">${count}</text></g>`);
+      x += labelWidth + extra + countWidth + gap;
+    }
+    y += 32;
+  }
+  return { svg: bars.join("\n"), bottom: y - gap };
+}
+var badgeStyles = {
+  Pipeline: [43, "#876f69"],
+  "C++": [25, "#00599c"],
+  C: [7, "#455a73"],
+  "C#": [17, "#239120"],
+  Go: [15, "#007d9c", "#00add8"],
+  Python: [39, "#3776ab"],
+  JavaScript: [57, "#f7df1e", "#000"],
+  TypeScript: [59, "#8a2be2", "#3178c6"],
+  Rust: [25, "#000000"],
+  Java: [25, "#ac391c"],
+  Kotlin: [31, "#7f52ff"],
+  Lua: [19, "#000080"],
+  Swift: [27, "#c24024"],
+  Dart: [25, "#0175c2"]
+};
+var badgeScale = 23 / 20;
+var badgeShade = '<defs><linearGradient id="badge-shade" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient></defs>';
+function technologyBadge(name2) {
+  const [length, color, ink = "#fff"] = badgeStyles[name2] ?? [7 * name2.length, "#455a73"];
+  const icon = name2 === "Pipeline" ? pipelineIcon : languageIcons[name2];
+  const width = length + (icon ? 28 : 10);
+  const center = width - 5 - length / 2;
+  const light = name2 === "JavaScript";
+  const label = xml(name2);
+  return {
+    width: Math.ceil(width * badgeScale),
+    render: (x, y) => `<g transform="translate(${x} ${y})"><g transform="scale(${badgeScale})" class="technology">
+<rect width="${width}" height="20" rx="3" fill="${color}"/><rect width="${width}" height="20" rx="3" fill="url(#badge-shade)"/>
+${icon ? `<path transform="translate(5 3) scale(.58333333)" fill="${ink}" d="${icon}"/>` : ""}
+<text x="${center}" y="15" textLength="${length}" style="fill:${light ? "#ccc" : "#010101"};fill-opacity:.3" aria-hidden="true">${label}</text>
+<text x="${center}" y="14" textLength="${length}" style="fill:${light ? "#333" : "#fff"}">${label}</text></g></g>`
+  };
+}
+var pipelineBadge = technologyBadge("Pipeline").render(186, 80);
+function languageBadges(sources, hasBridge) {
+  const languages2 = Object.entries(sources.languages).filter(([, bytes2]) => bytes2 > 0).sort(([a, x2], [b, y]) => y - x2 || a.localeCompare(b, "en")).map(([name2]) => name2);
+  const description = languages2.length ? "Agent 源码语言　" + languages2.join("、") : "未检测到 Agent 源码";
+  let x = hasBridge ? 550 : 498;
+  const top = hasBridge ? 80 : 158;
+  let extra = 0;
+  const items = [];
+  if (!languages2.length) {
+    items.push(`<text x="${hasBridge ? x : 410}" y="${top + 16}" class="small">${description}</text>`);
+  } else if (!hasBridge) {
+    items.push('<text x="410" y="174" class="small">Agent 源码</text>');
+  }
+  for (const name2 of languages2) {
+    const badge2 = technologyBadge(name2);
+    if (x + badge2.width > 728) {
+      x = 410;
+      extra += 29;
+    }
+    items.push(badge2.render(x, top + extra));
+    x += badge2.width + 6;
+  }
+  return { svg: items.join("\n"), description, extra };
+}
 function chart(r) {
   const total = r.graph.tasks.length;
   const b = r.agentBridge;
-  const title = xml(shorten(r.project, 28));
-  let cursor = 32;
-  const parts2 = b ? b.mainFlows.counts : r.kinds;
-  const groupLabels = {
-    purePipeline: "纯 P",
-    pipelineLed: "P 主导",
-    mixed: "混合",
-    agentLed: "A 主导",
-    pureAgent: "纯 A",
-    unknown: "待确认"
-  };
-  const colors = ["#007267", "#389c79", "#4869b6", "#bd611e", "#973e44", "#8496a5"];
-  const palette = Object.fromEntries(Object.keys(labels).map((k, i2) => [k, [labels[k], colors[i2]]]));
-  const blocks = Object.entries(b ? palette : categories).map(([key, [label, color]], i2) => {
-    const width = total ? parts2[key] / total * 696 : 0;
-    const x = 32 + (b ? 117 : 176) * i2;
-    const block = '<rect x="' + cursor + '" y="236" width="' + width + '" height="12" fill="' + color + '"/>';
-    cursor += width;
-    return block + '<circle cx="' + (x + 5) + '" cy="273" r="5" fill="' + color + '"/><text x="' + (x + 19) + '" y="278" class="label">' + (b ? groupLabels[key] : label) + "　" + parts2[key] + "</text>";
-  }).join("\n");
-  return '<svg xmlns="http://www.w3.org/2000/svg" width="760" height="335" viewBox="0 0 760 335" role="img" aria-labelledby="title desc">\n<title id="title">' + title + ' · MaaPipelineStats</title><desc id="desc">' + xml(textReport(r)) + '</desc>\n<style>text{font-family:Inter,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#142d41}.label{font-size:15px;font-weight:600}.small{font-size:13px;fill:#52687b}.value{font-size:43px;font-weight:700;letter-spacing:-1px}</style>\n<rect x=".5" y=".5" width="759" height="334" rx="16" fill="#fff" stroke="#d3dfe7"/>\n<path d="M33 34H48L56 26M48 34L56 42" fill="none" stroke="#087e72" stroke-width="3"/><g fill="#087e72"><circle cx="33" cy="34" r="4"/><circle cx="56" cy="26" r="4"/><circle cx="56" cy="42" r="4"/></g><text x="73" y="41" font-size="21" font-weight="700">' + title + '</text>\n<text x="728" y="39" text-anchor="end" class="small">' + xml(shorten(profile(r), 38)) + '</text>\n<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/><text x="32" y="97" class="label">' + (b ? "主要由 Pipeline 实现" : "任务平均内置占比") + '</text><text x="32" y="146" class="value" style="fill:#087e72">' + percent(b ? b.mainFlows.share : r.builtinShare) + '</text>\n<text x="32" y="174" class="small">' + (b ? b.mainFlows.pipeline + "/" + total + " 个任务 · 含待确认上限 " + percent(b.mainFlows.upper) : "可判定 " + coverage(r) + " 个任务") + '</text><text x="410" y="97" class="label">' + (b ? "主要由 Agent 实现" : "Pipeline 源码占比") + '</text><text x="410" y="146" class="value">' + (b ? percent(b.mainFlows.agentShare) : percent(r.sources.pipelineShare)) + '</text>\n<text x="410" y="174" class="small">' + (b ? b.mainFlows.agent + "/" + total + " 个任务 · 混合实现 " + parts2.mixed + " 个" : "按源码字节数统计") + '</text><text x="32" y="220" class="label">' + (b ? "主流程分布" : "资源图分布") + '</text><text x="728" y="220" class="small" text-anchor="end">' + (b ? "内置操作平均占比 " + percent(b.builtinShare) + " · 源码占比 " + percent(r.sources.pipelineShare) + " · 部分信息缺失 " + b.partial + " 个任务" : "任务 " + total) + '</text><rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>\n' + blocks + '\n<text x="32" y="314" class="small">MaaPipelineStats</text><text x="728" y="314" class="small" text-anchor="end">P = Pipeline · A = Agent · 静态分析</text>\n</svg>\n';
+  const legend = distribution(r);
+  const languages2 = languageBadges(r.sources, Boolean(b));
+  const height = legend.bottom + languages2.extra + 24;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="${height}" viewBox="0 0 760 ${height}" role="img" aria-labelledby="title desc">
+<title id="title">` + xml(r.project) + ' · MaaPipelineStats</title><desc id="desc">' + xml(textReport(r, { includePartial: false }) + languages2.description) + '</desc>\n<style>text{font-family:Inter,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#142d41}.label{font-size:15px;font-weight:600}.small{font-size:13px;fill:#52687b}.value{font-size:43px;font-weight:700;letter-spacing:-1px}.tag{fill:white;font-size:13px;font-weight:500;text-anchor:middle}.count{font-weight:700}.technology text{font:400 11px Verdana,Geneva,"DejaVu Sans",sans-serif;text-anchor:middle;text-rendering:geometricPrecision}</style>\n' + badgeShade + `<rect x=".5" y=".5" width="759" height="${height - 1}" rx="16" fill="#fff" stroke="#d3dfe7"/>
+<text x="32" y="41" font-size="21" font-weight="700">` + xml(shorten(r.project, 28)) + `</text>
+<text x="728" y="40" text-anchor="end" font-size="17" font-weight="600" style="fill:#52687b">MaaPipelineStats</text>
+<path d="M32 62H728M380 83V${184 + languages2.extra}" stroke="#e1e8ed"/><g transform="translate(0 ${Math.round(languages2.extra / 2)})"><text x="32" y="97" class="label">` + (b ? "主要由 Pipeline 实现" : "任务平均内置占比") + "</text>" + (b ? pipelineBadge : "") + '<text x="32" y="146" class="value" style="fill:#087e72">' + percent(b ? b.mainFlows.share : r.builtinShare) + '</text>\n<text x="32" y="174" class="small">' + (b ? `${b.mainFlows.pipeline}/${total} 个任务` : "可判定 " + coverage(r) + " 个任务") + '</text></g><text x="410" y="97" class="label">' + (b ? "主要由 Agent 实现" : "Pipeline 源码占比") + "</text>" + languages2.svg + `<text x="410" y="${146 + (b ? languages2.extra : 0)}" class="value">` + (b ? percent(b.mainFlows.agentShare) : percent(r.sources.pipelineShare)) + `</text>
+<g transform="translate(0 ${languages2.extra})">` + (b ? `<text x="410" y="174" class="small">${b.mainFlows.agent}/${total} 个任务</text>` : "") + '<text x="32" y="220" class="label">' + (b ? "主流程分布" : "资源图分布") + '</text><text x="728" y="220" class="small" text-anchor="end">' + (b ? "内置操作平均占比 " + percent(b.builtinShare) + " · Pipeline 源码占比 " + percent(r.sources.pipelineShare) : "任务 " + total) + '</text><rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>\n' + legend.svg + "\n</g></svg>\n";
 }
 function badge(r) {
   const value = r.agentBridge ? percent(r.agentBridge.mainFlows.share) + " · " + r.agentBridge.mainFlows.pipeline + "/" + r.agentBridge.total : percent(r.builtinShare) + " · " + coverage(r);
@@ -8953,12 +9467,13 @@ var pathLabels = {
   unknown: "待确认"
 };
 var ratio2 = (x, y) => y ? percent(x / y) : "—";
-function evidence2(r) {
-  return "<li><b>" + esc(r.pipelineNode) + " → " + esc(r.name || "未命名组件") + "</b> · " + (r.registration ? location(r.registration) : "未定位注册") + (r.transparent ? " · 转发或辅助" : "") + (r.incomplete ? " · 分析不完整" : "") + "<br>" + r.sources.map(esc).join(" / ") + r.effects.map(
+function evidence2(r, task2) {
+  return "<li><b>" + esc(r.pipelineNode) + " → " + esc(r.name || "未命名组件") + "</b> · " + (r.registration ? location(r.registration) : "未定位注册") + (r.transparent ? " · 转发或辅助" : "") + (r.incomplete ? " · 分析不完整" : "") + esc(evidenceScope(task2, r)) + "<br>" + r.sources.map(esc).join(" / ") + r.effects.map(
     (e) => "<div>" + operations2[e.op] + " → " + esc(e.target ?? "目标未知") + " · " + status[e.status] + (e.conditional ? " · 条件路径" : "") + (e.dynamic ? " · 动态" : "") + (e.repeated ? " · 循环" : "") + (e.routeCandidates?.length ? " · 可能后继（未确定顺序） " + e.routeCandidates.map(esc).join("、") : "") + (e.origin === "param" ? " · 来自参数" : "") + " · " + location(e) + (e.next?.length ? " → " + e.next.map((x) => esc(x?.name ?? x)).join("、") : "") + (e.targetFile ? " → " + esc(e.targetFile) : "") + (e.accepted ? "<br>当前可达 " + e.accepted.length + "/" + e.candidates.length + "　" + e.accepted.map(esc).join("、") : "") + (e.possibleTargets?.length ? "<br>仅候选，未计入回调　" + e.possibleTargets.map(esc).join("、") : "") + "</div>"
   ).join("") + "</li>";
 }
-function flowDetail(f) {
+function flowDetail(task2) {
+  const f = task2.mainFlow;
   const roles = { route: "改写路线", dispatch: "代码调度", local: "局部能力", forward: "按参数转发" };
   const via = {
     root: "任务入口",
@@ -8967,29 +9482,33 @@ function flowDetail(f) {
     subflow: "代码调度的子流程"
   };
   const evidence3 = f.evidence.slice(0, 4).map(
-    (x) => "<li>" + esc(x.node) + " → " + esc(x.component) + " · " + roles[x.role] + (x.repeated ? " · 循环" : "") + " · " + location(x) + (x.targets.length ? "<br>涉及 " + x.targets.map(esc).join("、") : "") + "</li>"
+    (x) => "<li>" + esc(x.node) + " → " + esc(x.component) + " · " + roles[x.role] + (x.repeated ? " · 循环" : "") + " · " + location(x) + esc(evidenceScope(task2, x)) + (x.targets.length ? "<br>涉及 " + x.targets.map(esc).join("、") : "") + "</li>"
   );
   const frames = f.calls.slice(0, 4).map(
-    (x) => "<li>" + esc(x.from) + " → " + esc(x.component) + " → " + esc(x.target) + (x.resume ? " → 返回 " + esc(x.component) + (x.resume.then.length ? "，资源后继 " + x.resume.then.slice(0, 3).map(esc).join("、") : "") : "（异步投递）") + "</li>"
+    (x) => "<li>" + esc(x.from) + " → " + esc(x.component) + " → " + esc(x.target) + (x.resume ? " → 返回 " + esc(x.component) + (x.resume.then.length ? "，资源后继 " + x.resume.then.slice(0, 3).map(esc).join("、") : "") : "（异步投递）") + esc(evidenceScope(task2, x)) + "</li>"
   );
-  return "<h3>业务步骤与调用关系</h3><ul>" + f.regions.slice(0, 1).flatMap((x) => x.examples).map(
-    (x) => "<li>资源选路　" + esc(x.from) + " → " + x.to.slice(0, 4).map(esc).join("、") + (x.join ? " · 汇合于 " + esc(x.join) : "") + "</li>"
-  ).join("") + evidence3.join("") + frames.join("") + "</ul>" + (f.guards.length ? "<p>跳过的入口检查　" + f.guards.map(esc).join("、") + "</p>" : "") + (f.recovery.length ? "<p>另计的恢复或中断路径　" + f.recovery.slice(0, 2).map((x) => esc(x.from) + " → " + esc(x.to)).join(" ／ ") + "</p>" : "") + "<details><summary>查看 " + f.regions.length + " 个流程区域和调用上下文</summary><ul>" + f.regions.map(
+  return "<h3>业务步骤与调用关系</h3><ul>" + f.regions.slice(0, 1).flatMap(
+    (region2) => region2.examples.map(
+      (x) => "<li>资源选路　" + esc(x.from) + " → " + x.to.slice(0, 4).map(esc).join("、") + (x.join ? " · 汇合于 " + esc(x.join) : "") + esc(evidenceScope(task2, region2)) + "</li>"
+    )
+  ).join("") + evidence3.join("") + frames.join("") + "</ul>" + (f.guards.length ? "<p>跳过的入口检查　" + f.guards.map(esc).join("、") + "</p>" : "") + (f.recovery.length ? "<p>另计的恢复或中断路径　" + f.recovery.slice(0, 2).map((x) => esc(x.from) + " → " + esc(x.to) + esc(evidenceScope(task2, x))).join(" ／ ") + "</p>" : "") + "<details><summary>查看 " + f.regions.length + " 个流程区域和调用上下文</summary><ul>" + f.regions.map(
     (x) => "<li>" + via[x.via] + " · " + esc(x.entry) + " · " + {
       mixed: "双方控制",
       pipeline: "资源控制",
       agent: "代码控制",
       single: "局部步骤",
       unknown: "证据不足"
-    }[x.control] + "　" + x.operations + " 个动作节点，" + x.branches + " 处分支，" + x.loops + " 个循环内动作节点" + (x.sequence ? " · 参数指定顺序" : "") + (x.jumpBack.length ? " · 返回原处 " + x.jumpBack.slice(0, 2).map((y) => esc(y.from) + " → " + esc(y.to) + " ↩").join("、") : "") + (x.controllers.length ? " · 代码控制 " + x.controllers.map(esc).join("、") : "") + (x.gaps.length ? " · " + x.gaps.map(esc).join("、") : "") + "<br>" + esc(x.source) + "</li>"
+    }[x.control] + "　" + x.operations + " 个动作节点，" + x.branches + " 处分支，" + x.loops + " 个循环内动作节点" + (x.sequence ? " · 参数指定顺序" : "") + (x.jumpBack.length ? " · 返回原处 " + x.jumpBack.slice(0, 2).map((y) => esc(y.from) + " → " + esc(y.to) + " ↩").join("、") : "") + (x.controllers.length ? " · 代码控制 " + x.controllers.map(esc).join("、") : "") + (x.gaps.length ? " · " + x.gaps.map(esc).join("、") : "") + esc(evidenceScope(task2, x)) + "<br>" + esc(x.source) + "</li>"
   ).join("") + "</ul><p>列出前四条调用示例。完整上下文见 report.json。分支和循环为静态可达证据。</p></details>";
 }
-function row2(t) {
+function row2(t, r) {
   const f = t.mainFlow, issues = [.../* @__PURE__ */ new Set([...f.gaps, ...t.profileIssues, ...t.diagnostics])];
   const calls3 = t.relationships;
-  const importance = (r) => Number(f.evidence.some((x) => x.node === r.pipelineNode)) * 4 + Number(r.effects.some((e) => e.status === "resolved" || e.status === "routed")) * 2 + Number(r.control);
+  const scope = taskScope(r, t);
+  const variants = t.variants?.length > 1 ? "<details><summary>组合差异</summary><ul>" + t.variants.map((v) => "<li>" + esc(variantText(v)) + "</li>").join("") + "</ul></details>" : "";
+  const importance = (r2) => Number(f.evidence.some((x) => x.node === r2.pipelineNode)) * 4 + Number(r2.effects.some((e) => e.status === "resolved" || e.status === "routed")) * 2 + Number(r2.control);
   const ordered = [...calls3].sort((a, b) => importance(b) - importance(a));
-  return '<details class="task" data-single="' + f.single + '" data-mix="' + t.operationMix + '" data-owner="' + f.kind + '" data-callback="' + t.callback + '" data-partial="' + (t.partial || !!f.gaps.length) + '"><summary><strong>' + esc(t.name) + '</strong><span class="owner ' + f.kind + '">' + labels[f.kind] + (f.single ? " · 单步" : "") + (f.confidence === "partial" ? "<small> · 部分证据</small>" : "") + "</span><span>" + callbackText(t) + '</span><span class="num">' + percent(t.builtinShare) + '</span><span class="num">' + (issues.length || "—") + "</span></summary><section><b>" + esc(f.explanation) + "</b>" + flowDetail(f) + "<p>入口 " + esc(t.entry) + "　·　全路径" + pathLabels[t.classification] + "　·　比仅查资源多找到 " + t.additionalCount + " 个节点</p><p>内置 " + t.builtin + "　外部 " + t.custom + "　直接执行 " + t.direct + "　·　内置占比 " + (t.builtinShare === null ? "—" : t.builtin + "/" + (t.builtin + t.custom + t.direct) + " = " + percent(t.builtinShare)) + "</p><p>入口辅助证据　" + esc(t.firstDecision.explanation) + "</p>" + (t.pipelineEvidence.length ? "<p>资源跳转举例　" + t.pipelineEvidence.slice(0, 2).map((x) => esc(x.from) + " → " + x.to.slice(0, 3).map(esc).join("、")).join(" ／ ") + "</p>" : "") + (issues.length ? "<details><summary>还有 " + issues.length + " 项未确认</summary><ul>" + issues.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul></details>" : "") + (t.callbackTargets.length ? "<details><summary>查看 " + t.callbackTargets.length + " 个回调目标</summary>" + t.callbackTargets.map(esc).join("、") + "</details>" : "") + (t.relationships.length ? "<h3>组件与调用位置</h3><ul>" + ordered.slice(0, 3).map(evidence2).join("") + "</ul>" : "") + (t.relationships.length > 3 ? "<details><summary>全部 " + t.relationships.length + " 个组件绑定</summary><ul>" + t.relationships.map(evidence2).join("") + "</ul></details>" : "") + "</section></details>";
+  return '<details class="task" data-single="' + f.single + '" data-mix="' + t.operationMix + '" data-owner="' + f.kind + '" data-callback="' + t.callback + '" data-partial="' + (t.partial || !!f.gaps.length) + '"><summary><strong>' + esc(t.name) + (scope ? "<small> · " + esc(taskScope(r, t, true)) + "</small>" : "") + '</strong><span class="owner ' + f.kind + '">' + labels[f.kind] + (f.single ? " · 单步" : "") + (f.confidence === "partial" ? "<small> · 部分证据</small>" : "") + "</span><span>" + callbackText(t) + '</span><span class="num">' + percent(t.builtinShare) + '</span><span class="num">' + (issues.length || "—") + "</span></summary><section><b>" + esc(f.explanation) + "</b>" + (scope ? "<p>适用范围　" + esc(scope) + "</p>" : "") + variants + flowDetail(t) + "<p>入口 " + esc(t.entry) + "　·　全路径" + pathLabels[t.classification] + "　·　比仅查资源多找到 " + t.additionalCount + " 个节点</p><p>内置 " + t.builtin + "　外部 " + t.custom + "　直接执行 " + t.direct + "　·　内置占比 " + (t.builtinShare === null ? "—" : t.builtin + "/" + (t.builtin + t.custom + t.direct) + " = " + percent(t.builtinShare)) + "</p><p>入口辅助证据　" + esc(t.firstDecision.explanation) + "</p>" + (t.pipelineEvidence.length ? "<p>资源跳转举例　" + t.pipelineEvidence.slice(0, 2).map((x) => esc(x.from) + " → " + x.to.slice(0, 3).map(esc).join("、") + esc(evidenceScope(t, x))).join(" ／ ") + "</p>" : "") + (issues.length ? "<details><summary>还有 " + issues.length + " 项未确认</summary><ul>" + issues.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul></details>" : "") + (t.callbackTargets.length ? "<details><summary>查看 " + t.callbackTargets.length + " 个回调目标</summary>" + t.callbackTargets.map(esc).join("、") + "</details>" : "") + (t.relationships.length ? "<h3>组件与调用位置</h3><ul>" + ordered.slice(0, 3).map((x) => evidence2(x, t)).join("") + "</ul>" : "") + (t.relationships.length > 3 ? "<details><summary>全部 " + t.relationships.length + " 个组件绑定</summary><ul>" + t.relationships.map((x) => evidence2(x, t)).join("") + "</ul></details>" : "") + "</section></details>";
 }
 var css = `
 *{box-sizing:border-box}body{margin:0;background:#f5f7f9;color:#182e3a;font:15px/1.65 system-ui,'Microsoft YaHei',sans-serif}main{max-width:1180px;margin:auto;padding:36px 30px 56px}header,nav,.between{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}header{border-bottom:1px solid #d5dee4;padding-bottom:16px;color:#506672}header b{letter-spacing:.04em;color:#056a5f}h1{font-size:32px;margin:24px 0 0;line-height:1.35}h2{font-size:20px;margin:0}h3{font-size:15px;margin-bottom:4px}p{margin:6px 0;color:#485d69}small{font-size:13px;color:#526772}button,input,select{font:inherit;color:inherit;border:1px solid #ccd7df;border-radius:7px;background:white;padding:6px 10px;max-width:100%}button,select,summary{cursor:pointer}summary:hover,button:hover{background:#f1f6f8}:focus-visible{outline:3px solid #2985b3;outline-offset:2px}.cards{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin:20px 0 14px}.purePipeline{--ink:#00685e}.pipelineLed{--ink:#207a4d}.agentLed{--ink:#a54c17}.mixed{--ink:#405db0}.pureAgent{--ink:#973e44}.totals{display:flex;gap:18px 52px;flex-wrap:wrap;margin:22px 0 10px}.totals strong{font-size:32px;line-height:1.3;display:block;color:var(--ink)}.strip{display:flex;height:10px;overflow:hidden;border-radius:6px;margin-top:20px}.strip i{background:var(--ink)}.exclude{display:flex;align-items:center;gap:6px;font-size:14px}.exclude input{min-width:0;flex:none}.unknown{--ink:#5b6974}.card{position:relative;border-top:3px solid var(--ink);text-align:left;padding:14px 16px;color:var(--ink);font-weight:600}.card[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}.card strong{display:block;font:700 34px/1.55 system-ui;font-variant-numeric:tabular-nums}.card small{font-weight:400}.tip{display:none;position:absolute;top:100%;left:0;z-index:3;width:275px;background:#172f3e;color:white;font:14px/1.6 system-ui;padding:14px;border-radius:8px;box-shadow:0 5px 20px #152c3922;overflow-wrap:anywhere}.card:nth-last-child(-n+2) .tip{left:auto;right:0}.card:not(.dismiss):focus-visible .tip{display:block}@media(hover:hover){.card:not(.dismiss):hover .tip{display:block}}.panel{background:white;border:1px solid #dbe3e9;border-radius:10px;padding:16px 20px;margin:16px 0 26px}.panel strong{color:#006e63}.panel details{margin-top:8px}nav{justify-content:flex-start;margin:12px 0}input{flex:1;min-width:160px}.table{background:white;border:1px solid #dbe3e9;border-radius:9px}.head,.task>summary{display:grid;grid-template-columns:1.25fr 1fr 1.55fr .6fr .4fr 16px;align-items:center;gap:12px;padding:14px 18px}.head{background:#edf2f6;color:#486071;font-size:13px;padding-block:10px}.task{border-top:1px solid #e5ebef}.task>summary:after{content:'＋';color:#607784}.task[open]>summary:after{content:'−'}.task[open]>summary{background:#f0f7f6}.num{text-align:right;font-variant-numeric:tabular-nums}.owner{color:var(--ink);font-weight:600}section{padding:18px 24px 22px;background:#fbfcfd;font-size:14px}section details{margin-top:10px}section summary,.panel summary{color:#006b60;font-weight:600}li{margin:6px 0}ul{padding-left:22px;margin:6px 0}li div{color:#455d6b}main,li,summary>*{overflow-wrap:anywhere;min-width:0}footer{margin-top:20px}#empty{padding:20px;text-align:center}
@@ -9019,16 +9538,19 @@ $('reset').onclick=()=>{$('exclude').checked=false;$('q').value=$('owner').value
 function htmlReport(r) {
   const b = r.agentBridge;
   const title = esc(r.project) + " · MaaPipelineStats";
-  const doc = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + "</title><style>" + css + "</style><main><header><b>MaaPipelineStats</b><span>" + esc([r.profile.resource, r.profile.controller].filter(Boolean).join(" / ") || "默认目录") + "　·　静态分析</span></header>";
+  const scope = r.profile.combinations ?? [];
+  const scopeText = profile(r);
+  const scopeDetail = scope.length > 1 ? '<details class="panel"><summary>查看组合及任务数</summary><ol>' + scope.map((c) => "<li>" + esc(combinationName(c)) + " · " + c.taskCount + " 个任务</li>").join("") + "</ol><small>" + scopeNote + "</small></details>" : "";
+  const doc = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + "</title><style>" + css + "</style><main><header><b>MaaPipelineStats</b><span>" + esc(scopeText) + (scope.length === 1 && combinationName(scope[0]) !== scopeText ? "（" + esc(combinationName(scope[0])) + "）" : "") + "　·　静态分析</span></header>";
   if (!b)
-    return doc + "<h1>" + title + "</h1><p>仅资源图 · " + r.graph.tasks.length + " 个任务。详见 report.md。</p></main></html>\n";
+    return doc + scopeDetail + "<h1>" + title + "</h1><p>仅资源图 · " + r.graph.tasks.length + " 个任务。详见 report.md。</p></main></html>\n";
   const m = b.mainFlows;
   const cards = Object.entries(labels).map(([k, label]) => {
     const tasks = b.tasks.filter((t) => t.mainFlow.kind === k), n = tasks.length;
     return '<button class="card ' + k + '" data-key="' + k + '" aria-describedby="tip-' + k + '">' + label + "<strong>" + n + "</strong><small>" + ratio2(n, b.total) + "　·　" + n + "/" + b.total + '</small><span role="tooltip" class="tip" id="tip-' + k + '">' + definitions[k] + " 共 " + n + "/" + b.total + " 个任务，" + tasks.filter((t) => t.partial).length + " 个信息不全。" + tasks.slice(0, 2).map((t) => esc(t.name)).join("、") + "</span></button>";
   }).join("");
   const frac = (c) => c.total ? c.resolved + "/" + c.total : "无适用样本";
-  return doc + "<h1>" + esc(r.project) + ' · 自动化任务是怎么实现的？</h1><div class="totals"><div class="pipelineLed">主要由 Pipeline 实现<strong>' + percent(m.share) + "</strong>" + m.pipeline + " / " + m.total + ' 个任务</div><div class="agentLed">主要由 Agent 实现<strong>' + percent(m.agentShare) + "</strong>" + m.agent + " / " + m.total + ' 个任务</div><div class="mixed">混合实现<strong>' + m.counts.mixed + " 个</strong>另有 " + m.counts.unknown + " 个待确认</div></div><p>已有分类的任务中，" + m.partial + " 个仍有部分证据缺失。纯 Pipeline 和 Pipeline 主导计入分子，全部 " + m.total + " 个任务计入分母。如果待确认全部归入 Pipeline，占比上限为 " + percent(m.upper) + '。</p><div class="strip" aria-hidden="true">' + Object.entries(m.counts).map(([k, n]) => '<i class="' + k + '" style="width:' + 100 * n / (m.total || 1) + '%"></i>').join("") + '</div><div class="cards">' + cards + '</div><div class="panel"><h2>Pipeline 具体承担了什么？</h2><p>资源安排主流程步骤 ' + m.pipelineControl + " 个任务，使用内置识别或动作 " + m.usesBuiltin + " 个，代码调用资源子任务 " + m.usesSubtask + ' 个。三项可以重叠。</p><div class="between"><span>Agent 调回 Pipeline 的任务　<strong>' + b.callbacks.confirmed + " / " + b.total + "</strong></span><span>识别和动作中，内置能力平均占 <strong>" + percent(b.builtinShare) + "</strong></span></div><p>只见内置操作 " + b.operationMix.builtinOnly + " 个，内置和外部都有 " + b.operationMix.mixed + " 个，只见外部操作 " + b.operationMix.externalOnly + " 个，证据不足 " + b.operationMix.unknown + " 个。</p><p>Agent 启动子任务 " + b.callbackModes.task + " 个，调用单独识别 " + b.callbackModes.recognition + " 个，调用单独动作 " + b.callbackModes.action + " 个，可重叠。未见回调 " + b.callbacks.none + " 个，未能确认 " + b.callbacks.unresolved + " 个。</p><small>注册匹配 " + frac(b.coverage.registrations) + "　·　动态调用点解析 " + frac(b.coverage.dynamicSites) + "　·　改图参数解析 " + frac(b.coverage.mutationSites) + "　·　语法树局部出错 " + b.parse.partial.length + " 份　·　信息不全 " + b.partial + " 个任务</small><details><summary>怎么计算？哪些地方还不确定？</summary><p>" + Object.entries(labels).map(([k, label]) => label + "　" + definitions[k]).join("<br>") + "</p><p>从入口沿正常路径分析，区分入口检查、资源选路、代码调度、按参数转发和恢复。动态候选不等于实际执行。调用位置和结构只能近似反映业务分工。</p><p>动态调用点只统计已发现的非字面量任务、识别和动作调用。改图参数单独按调用位置计算，不能证明修改后的路线实际执行。每个任务分别统计内置识别与动作、外部组件与命令、代码直接操作。外部包括组件、命令和直接调用。只发现内置操作但有未决项的任务列为证据不足。先算内置数占三者总和的比例，再对有操作的 " + b.assessed + " 个任务等权平均。通知、空操作和透明转发不计入。回调要求找到资源中的业务目标。</p><p>沿全部可达路径，只有 Pipeline 控制且没有未决项的有 " + b.kinds.pipeline + " 个，两边都控制的有 " + b.kinds.joint + " 个。公共组件可能同时影响很多任务。Pipeline 源码占 " + percent(r.sources.pipelineShare) + "，按字节计算。</p>" + r.warnings.map((w) => "<p>" + esc(w) + "</p>").join("") + '</details></div><div class="between"><h2>逐个任务看证据</h2><label class="exclude"><input type="checkbox" id="exclude">隐藏仅见单步的任务（' + m.single + '）</label><span id="count" aria-live="polite"></span></div><nav><input type="search" id="q" aria-label="搜索任务、节点或组件" placeholder="搜索任务、节点或组件"><select id="owner" aria-label="主流程"><option value="">全部实现方式</option>' + Object.entries(labels).map(([k, v]) => '<option value="' + k + '">' + v + "</option>").join("") + '</select><select id="state" aria-label="回调与未决项"><option value="">全部情况</option><option value="confirmed">找到回调</option><option value="none">未见回调</option><option value="unresolved">未能确认回调</option><option value="partial">还有未决项</option><option value="mix-builtinOnly">只见内置操作</option><option value="mix-mixed">内置和外部都有</option><option value="mix-externalOnly">只见外部操作</option><option value="mix-unknown">操作证据不足</option></select><button id="reset">清空筛选</button></nav><small>点击分类或使用筛选只改变下方列表。单步按可见操作边界判断。</small><div class="table"><div class="head"><span>任务</span><span>主流程</span><span>Agent 调回了什么</span><span class="num">内置占比</span><span class="num">未决项</span></div>' + b.tasks.map(row2).join("") + '<p hidden id="empty">没有符合条件的任务</p></div><footer><small>只分析默认配置和可静态追踪的代码。无法由此推断实际执行次数、耗时或项目质量。完整数据见 report.json。</small></footer></main><script>' + script + "</script></html>\n";
+  return doc + "<h1>" + esc(r.project) + ' · 自动化任务是怎么实现的？</h1><div class="totals"><div class="pipelineLed">主要由 Pipeline 实现<strong>' + percent(m.share) + "</strong>" + m.pipeline + " / " + m.total + ' 个任务</div><div class="agentLed">主要由 Agent 实现<strong>' + percent(m.agentShare) + "</strong>" + m.agent + " / " + m.total + ' 个任务</div><div class="mixed">混合实现<strong>' + m.counts.mixed + " 个</strong>另有 " + m.counts.unknown + " 个待确认</div></div><p>已有分类的任务中，" + m.partial + " 个仍有部分证据缺失。纯 Pipeline 和 Pipeline 主导计入分子，全部 " + m.total + " 个任务计入分母。" + (m.counts.unknown ? "如果待确认全部归入 Pipeline，占比上限为 " + percent(m.upper) + "。" : "") + '</p><div class="strip" aria-hidden="true">' + Object.entries(m.counts).map(([k, n]) => '<i class="' + k + '" style="width:' + 100 * n / (m.total || 1) + '%"></i>').join("") + '</div><div class="cards">' + cards + "</div>" + scopeDetail + '<div class="panel"><h2>Pipeline 具体承担了什么？</h2><p>资源安排主流程步骤 ' + m.pipelineControl + " 个任务，使用内置识别或动作 " + m.usesBuiltin + " 个，代码调用资源子任务 " + m.usesSubtask + ' 个。三项可以重叠。</p><div class="between"><span>Agent 调回 Pipeline 的任务　<strong>' + b.callbacks.confirmed + " / " + b.total + "</strong></span><span>识别和动作中，内置能力平均占 <strong>" + percent(b.builtinShare) + "</strong></span></div><p>只见内置操作 " + b.operationMix.builtinOnly + " 个，内置和外部都有 " + b.operationMix.mixed + " 个，只见外部操作 " + b.operationMix.externalOnly + " 个，证据不足 " + b.operationMix.unknown + " 个。</p><p>Agent 启动子任务 " + b.callbackModes.task + " 个，调用单独识别 " + b.callbackModes.recognition + " 个，调用单独动作 " + b.callbackModes.action + " 个，可重叠。未见回调 " + b.callbacks.none + " 个，未能确认 " + b.callbacks.unresolved + " 个。</p><small>注册匹配 " + frac(b.coverage.registrations) + "　·　动态调用点解析 " + frac(b.coverage.dynamicSites) + "　·　改图参数解析 " + frac(b.coverage.mutationSites) + "　·　语法树局部出错 " + b.parse.partial.length + " 份　·　信息不全 " + b.partial + " 个任务</small><details><summary>怎么计算？哪些地方还不确定？</summary><p>" + Object.entries(labels).map(([k, label]) => label + "　" + definitions[k]).join("<br>") + "</p><p>从入口沿正常路径分析，区分入口检查、资源选路、代码调度、按参数转发和恢复。动态候选不等于实际执行。调用位置和结构只能近似反映业务分工。</p><p>动态调用点只统计已发现的非字面量任务、识别和动作调用。改图参数单独按调用位置计算，不能证明修改后的路线实际执行。每个任务分别统计内置识别与动作、外部组件与命令、代码直接操作。外部包括组件、命令和直接调用。只发现内置操作但有未决项的任务列为证据不足。先算内置数占三者总和的比例，再对有操作的 " + b.assessed + " 个任务等权平均。通知、空操作和透明转发不计入。回调要求找到资源中的业务目标。</p><p>沿全部可达路径，只有 Pipeline 控制且没有未决项的有 " + b.kinds.pipeline + " 个，两边都控制的有 " + b.kinds.joint + " 个。公共组件可能同时影响很多任务。Pipeline 源码占 " + percent(r.sources.pipelineShare) + "，按字节计算。</p>" + r.warnings.map((w) => "<p>" + esc(w) + "</p>").join("") + '</details></div><div class="between"><h2>逐个任务看证据</h2><label class="exclude"><input type="checkbox" id="exclude">隐藏仅见单步的任务（' + m.single + '）</label><span id="count" aria-live="polite"></span></div><nav><input type="search" id="q" aria-label="搜索任务、节点或组件" placeholder="搜索任务、节点或组件"><select id="owner" aria-label="主流程"><option value="">全部实现方式</option>' + Object.entries(labels).map(([k, v]) => '<option value="' + k + '">' + v + "</option>").join("") + '</select><select id="state" aria-label="回调与未决项"><option value="">全部情况</option><option value="confirmed">找到回调</option><option value="none">未见回调</option><option value="unresolved">未能确认回调</option><option value="partial">还有未决项</option><option value="mix-builtinOnly">只见内置操作</option><option value="mix-mixed">内置和外部都有</option><option value="mix-externalOnly">只见外部操作</option><option value="mix-unknown">操作证据不足</option></select><button id="reset">清空筛选</button></nav><small>点击分类或使用筛选只改变下方列表。单步按可见操作边界判断。</small><div class="table"><div class="head"><span>任务</span><span>主流程</span><span>Agent 调回了什么</span><span class="num">内置占比</span><span class="num">未决项</span></div>' + b.tasks.map((t) => row2(t, r)).join("") + '<p hidden id="empty">没有符合条件的任务</p></div><footer><small>只分析各组合的默认选项和可静态追踪的代码。无法由此推断实际执行次数、耗时或项目质量。完整数据见 report.json。</small></footer></main><script>' + script + "</script></html>\n";
 }
 
 // src/output.js

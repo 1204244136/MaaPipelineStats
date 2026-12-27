@@ -1,7 +1,13 @@
 {
   "interface_version": 2,
   "name": "MaaPipelineDemo",
-  "controller": [{ "name": "ADB", "type": "Adb" }],
-  "resource": [{ "name": "Base", "path": ["./resource/base"] }],
+  "controller": [
+    { "name": "ADB", "type": "Adb" },
+    { "name": "Win32", "type": "Win32" }
+  ],
+  "resource": [
+    { "name": "Base", "path": ["./resource/base"] },
+    { "name": "Desktop", "path": ["./resource/base"], "controller": ["Win32"] }
+  ],
   "import": ["tasks/daily.json"]
 }

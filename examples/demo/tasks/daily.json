@@ -2,7 +2,7 @@
   "task": [
     { "name": "领取奖励", "entry": "ClaimStart" },
     { "name": "导出识别结果", "entry": "FindRecord" },
-    { "name": "调用脚本", "entry": "RunScript" },
-    { "name": "预留入口", "entry": "Placeholder" }
+    { "name": "调用脚本", "entry": "RunScript", "resource": ["Desktop"] },
+    { "name": "预留入口", "entry": "Placeholder", "controller": ["ADB"] }
   ]
 }

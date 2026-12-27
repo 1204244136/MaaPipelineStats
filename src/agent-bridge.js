@@ -4,6 +4,7 @@ import { applyOverride, describe, typeOf, candidates } from './graph.js';
 // syntax; this module connects those summaries to statically known Pipeline nodes.
 import { mainFlow, summarizeFlows } from './main-flow.js';
 import { entryDecision } from './entry.js';
+import { createTaskAggregate } from './bridge-aggregate.js';
 const object = (value) => value != null && typeof value === 'object' && !Array.isArray(value);
 const list = (value) => (value == null ? [] : Array.isArray(value) ? value : [value]);
 const opType = typeOf;
@@ -515,13 +516,6 @@ function trace(entry, base, env) {
     c = external.size + direct.size;
   const classification =
     p && a ? 'joint' : partial ? 'unknown' : p ? 'pipeline' : a ? 'agent' : b + c ? 'single' : 'unknown';
-  const modes = {};
-  for (const rel of relations.values())
-    for (const e of rel.effects) {
-      if (!['resolved', 'routed'].includes(e.status)) continue;
-      const key = e.op === 'postTask' ? 'task' : e.op;
-      modes[key] = (modes[key] ?? 0) + 1;
-    }
   const decisions = new Map(pipelineEvidence.map((e) => [e.from, e]));
   const firstDecision = entryDecision(
     entry.entry,
@@ -533,14 +527,14 @@ function trace(entry, base, env) {
     (id) => info(initial, id),
   );
   const additionalNames = [...reached].filter((x) => !baseline.has(x));
-  return {
+  const task = {
     name: entry.name,
     entry: entry.entry,
     classification,
     firstDecision,
     mainFlow: mainFlow(startState, { issues, diagnostics, builtin: b, external: c }),
     callback: callbacks.size ? 'confirmed' : partial ? 'unresolved' : 'none',
-    callbackModes: modes,
+    callbackModes: {},
     callbackTargets: [...callbacks],
     pipelineEvidence: pipelineEvidence.slice(0, 4),
     pipelineDecisions: pipelineEvidence.length,
@@ -558,18 +552,62 @@ function trace(entry, base, env) {
     diagnostics: [...diagnostics],
     profileIssues: issues,
   };
+  env.aggregate?.addTask(entry.taskId, env.profileIds, task, {
+    builtin,
+    external,
+    direct,
+    baseline,
+    pipelineEvidence,
+  });
+  return task;
 }
-export function analyzeAgentBridge({ nodes, entries, registrations, definitions = new Map(), baseGraph }) {
+
+// Keep resolver caches, registration lookup and graph traversal local to one
+// configuration. Only observations made *after* tracing cross this boundary.
+export function createBridgeAggregate() {
+  const tasks = new Map(),
+    registrations = new Set(),
+    registrationCoverage = new Map(),
+    dynamicSites = new Map();
+  return {
+    addTask(id, ids, task, evidence) {
+      if (!Number.isInteger(id)) throw new Error('Missing PI task ID for ' + task.name);
+      if (!tasks.has(id)) tasks.set(id, createTaskAggregate(task.name, task.entry));
+      tasks.get(id).add(ids, task, evidence);
+    },
+    addCoverage(regs, coverage, sites) {
+      for (const r of regs) registrations.add(JSON.stringify([r.kind, r.name, r.file, r.line]));
+      for (const [key, ok] of coverage) record(registrationCoverage, key, ok);
+      for (const [key, ok] of sites) record(dynamicSites, key, ok);
+    },
+    finish() {
+      const rows = [...tasks.keys()].sort((a, b) => a - b).map((id) => tasks.get(id).finish());
+      return summarizeBridge(rows, registrations.size, registrationCoverage, dynamicSites);
+    },
+  };
+}
+
+export function analyzeAgentBridge({
+  nodes,
+  entries,
+  registrations = [],
+  definitions = new Map(),
+  baseGraph,
+  aggregate,
+  profileIds,
+}) {
   const regMap = new Map(),
     registrationCoverage = new Map(),
     dynamicSites = new Map();
-  for (const reg of registrations ?? []) {
+  for (const reg of registrations) {
     if (!reg.name || !reg.kind || typeof reg.resolve !== 'function') continue;
     const key = reg.kind + '\0' + reg.name;
     if (!regMap.has(key)) regMap.set(key, []);
     regMap.get(key).push(reg);
   }
   const env = {
+    aggregate,
+    profileIds,
     nodes,
     definitions,
     registrations: regMap,
@@ -579,6 +617,11 @@ export function analyzeAgentBridge({ nodes, entries, registrations, definitions 
     names: new Set(Object.keys(nodes)),
   };
   const tasks = entries.map((e, i) => trace(e, baseGraph?.tasks?.[i], env));
+  aggregate?.addCoverage(registrations, registrationCoverage, dynamicSites);
+  return summarizeBridge(tasks, registrations.length, registrationCoverage, dynamicSites);
+}
+
+function summarizeBridge(tasks, registrationCount, registrationCoverage, dynamicSites) {
   const kinds = { pipeline: 0, joint: 0, agent: 0, single: 0, unknown: 0 };
   const firstDecisions = { ...kinds };
   const callbacks = { confirmed: 0, none: 0, unresolved: 0 };
@@ -603,12 +646,23 @@ export function analyzeAgentBridge({ nodes, entries, registrations, definitions 
     operationMix[t.operationMix]++;
   }
   const routeSites = new Map();
-  for (const t of tasks)
+  for (const t of tasks) {
+    const seen = new Set();
     for (const rel of t.relationships)
       for (const e of rel.effects) {
         if (['override', 'next', 'anchor'].includes(e.op))
           record(routeSites, JSON.stringify([e.file, e.line, e.op]), e.status === 'mutation');
+        if (e.status !== 'resolved' && e.status !== 'routed') continue;
+        // Distinct implementations may share a call site and target.
+        if (t.profileIds) {
+          const key = JSON.stringify([rel.pipelineNode, rel.kind, rel.name, e]);
+          if (seen.has(key)) continue;
+          seen.add(key);
+        }
+        const mode = e.op === 'postTask' ? 'task' : e.op;
+        t.callbackModes[mode] = (t.callbackModes[mode] ?? 0) + 1;
       }
+  }
   const scores = tasks.filter((t) => t.builtinShare !== null);
   const callbackModes = { task: 0, recognition: 0, action: 0 };
   for (const t of tasks)
@@ -636,7 +690,7 @@ export function analyzeAgentBridge({ nodes, entries, registrations, definitions 
       mutationSites: countResolved(routeSites),
     },
     relationshipCount: tasks.reduce((sum, t) => sum + t.relationships.length, 0),
-    registrations: registrations.length,
+    registrations: registrationCount,
     tasks,
   };
 }

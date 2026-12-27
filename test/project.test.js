@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { inspectProject, inspectProjectWithAgents } from '../src/project.js';
 import { writeReports } from '../src/output.js';
-import { chart, markdownReport } from '../src/render.js';
+import { chart, markdownReport, textReport } from '../src/render.js';
+import { htmlReport } from '../src/html-report.js';
 
 function fixture(t, files) {
   const dir = mkdtempSync(join(tmpdir(), 'maa-stats-'));
@@ -47,7 +48,7 @@ test('every resolved task has one vote even if one task has hundreds of nodes', 
   assert.deepEqual(r.graph.tasks[1].customFiles, ['resource/pipeline/main.json']);
 });
 
-test('PI imports, resource selection, controller overlays and task patches stay isolated', (t) => {
+test('PI imports, resource selection, controller overlays and task patches stay isolated', async (t) => {
   const dir = fixture(t, {
     'assets/interface.jsonc': {
       controller: [{ name: 'PC' }, { name: 'Phone', attach_resource_path: ['./mobile'] }],
@@ -85,12 +86,215 @@ test('PI imports, resource selection, controller overlays and task patches stay 
     ['builtin', 'delegated'],
   );
   assert.equal(phone.graph.tasks[1].customFiles.at(-1), 'assets/tasks/first.json');
-  assert.equal(inspectProject(dir, { resource: 'EN' }).kinds.delegated, 1);
-  const base = inspectProject(dir);
-  assert.equal(base.kinds.builtin, 2);
-  assert.equal(base.sources.pipelineBytes, phone.sources.pipelineBytes);
+  const en = inspectProject(dir, { resource: 'EN' });
+  assert.equal(en.profile.combinations.length, 2);
+  assert.equal(en.profile.resource, 'EN');
+  assert.equal(en.profile.controller, null);
+  assert.deepEqual(en.kinds, { builtin: 0, mixed: 1, delegated: 1, unknown: 0 });
+  const pc = inspectProject(dir, { controller: 'PC' });
+  assert.deepEqual(
+    pc.profile.combinations.map((c) => c.resource),
+    ['CN', 'EN'],
+  );
+  assert.deepEqual(
+    pc.graph.tasks.map((t) => t.name),
+    ['Start', 'CNOnly'],
+  );
+  const exact = inspectProject(dir, { resource: 'CN', controller: 'PC' });
+  assert.equal(exact.kinds.builtin, 2);
+  assert.deepEqual(exact.profile.layers, ['assets/packs/base/pipeline']);
+  const all = await inspectProjectWithAgents(dir);
+  assert.deepEqual(all.graph, inspectProject(dir).graph);
+  assert.deepEqual(all.profile.filters, { resource: null, controller: null });
+  assert.deepEqual(
+    all.profile.combinations.map((c) => [c.resource, c.controller, c.taskCount, c.loadedFiles]),
+    [
+      ['CN', 'PC', 2, 1],
+      ['EN', 'PC', 1, 2],
+      ['EN', 'Phone', 2, 3],
+    ],
+  );
+  assert.equal(all.profile.loadedFiles, 3);
+  assert.deepEqual(all.profile.layers, []);
+  assert.equal(all.sources.pipelineBytes, phone.sources.pipelineBytes);
+  assert.deepEqual(all.kinds, { builtin: 1, mixed: 1, delegated: 1, unknown: 0 });
+  assert.deepEqual(all.graph.tasks[0].customFiles, [
+    'assets/packs/base/pipeline/A.json',
+    'assets/packs/english/pipeline/B.jsonc',
+  ]);
+  assert.deepEqual(
+    all.graph.tasks.map((x) => x.profileIds),
+    [[0, 1, 2], [2], [0]],
+  );
+  assert.deepEqual(
+    all.agentBridge.tasks.map((x) => x.profileIds),
+    [[0, 1, 2], [2], [0]],
+  );
+  assert.equal(all.agentBridge.total, 3);
+  const start = all.agentBridge.tasks[0];
+  assert.equal(start.mainFlow.kind, 'unknown');
+  assert.equal(start.builtinShare, 0.5);
+  assert.deepEqual(
+    start.variants.map((v) => [v.kind, v.profileIds]),
+    [
+      ['purePipeline', [0, 2]],
+      ['pureAgent', [1]],
+    ],
+  );
+  assert.match(markdownReport(all), /组合 1、3 · 纯 Pipeline/);
+  assert.match(htmlReport(all), /组合 2 · 纯 Agent/);
+  assert.match(chart(all), /<desc [^>]*>[^<]*全部兼容组合 · 3 组/);
+  assert.match(textReport(en), /资源 EN · 全部兼容控制器（2 组）/);
+  assert.match(textReport(pc), /控制器 PC · 全部兼容资源（2 组）/);
+  assert.match(chart(exact), /<desc [^>]*>[^<]*CN \/ PC/);
   assert.throws(() => inspectProject(dir, { controller: 'Phone', resource: 'CN' }), /compatible/);
   assert.throws(() => inspectProject(dir, { resource: 'Missing' }), /Choices: CN, EN/);
+});
+
+test('identical layers honor controller-specific options and disjoint declarations with the same name', async (t) => {
+  const dir = fixture(t, {
+    'interface.json': {
+      resource: [{ name: 'Base', path: ['pack'] }],
+      controller: [{ name: 'PC' }, { name: 'Phone' }, { name: 'Tablet' }],
+      task: [
+        { name: 'Exclusive', entry: 'Phone', controller: ['Phone'] },
+        { name: 'Shared', entry: 'Start' },
+        { name: 'Exclusive', entry: 'PC', controller: ['PC', 'Tablet'] },
+      ],
+      global_option: ['Mobile'],
+      option: {
+        Mobile: {
+          controller: ['Phone'],
+          default_case: 'On',
+          cases: [{ name: 'On', pipeline_override: { Start: { next: 'Phone' } } }],
+        },
+      },
+    },
+    'pack/pipeline/main.json': {
+      Start: { next: 'PC' },
+      PC: { action: 'Click' },
+      Phone: { action: 'Command' },
+    },
+  });
+  const r = await inspectProjectWithAgents(dir);
+  assert.deepEqual(
+    r.graph.tasks.map((task) => [task.entry, task.profileIds]),
+    [
+      ['Phone', [1]],
+      ['Start', [0, 1, 2]],
+      ['PC', [0, 2]],
+    ],
+  );
+  assert.deepEqual(
+    r.agentBridge.tasks.map((task) => task.mainFlow.kind),
+    ['pureAgent', 'unknown', 'purePipeline'],
+  );
+  assert.equal(r.agentBridge.mainFlows.share, 1 / 3);
+  assert.equal(r.graph.tasks[1].branches, 0);
+  assert.deepEqual(r.graph.tasks[1].reachableNames, ['Start', 'PC', 'Phone']);
+  assert.equal(r.profile.loadedFiles, 1);
+  assert.equal(r.sources.pipelineShare, null);
+});
+
+test('Go registrations are linked independently per host even with identical resources and tasks', async (t) => {
+  const implementation = (target) => `package demo
+type Runner struct{}
+func (r *Runner) Run(ctx *maa.Context, arg *maa.CustomActionArg) bool {
+ ctx.RunTask("${target}")
+ return true
+}
+func init() { maa.AgentServerRegisterCustomAction("Pick", &Runner{}) }`;
+  const dir = fixture(t, {
+    'interface.json': {
+      controller: [
+        { name: 'PC', type: 'Win32' },
+        { name: 'Linux', type: 'Linux' },
+      ],
+      task: [entry('Start')],
+    },
+    'pipeline/nodes.json': {
+      Start: { action: 'Custom', custom_action: 'Pick' },
+      OnWindows: { action: 'Click' },
+      OnLinux: { action: 'Swipe' },
+    },
+    'agent/pick_windows.go': implementation('OnWindows'),
+    'agent/pick_linux.go': implementation('OnLinux'),
+  });
+  const all = await inspectProjectWithAgents(dir);
+  assert.equal(all.profile.agentHost, null);
+  assert.deepEqual(
+    all.profile.combinations.map((c) => c.agentHost),
+    ['windows', 'linux'],
+  );
+  assert.equal(all.agentBridge.parse.parsed, 2);
+  assert.deepEqual(all.agentBridge.coverage.registrations, { resolved: 1, total: 1, rate: 1 });
+  assert.deepEqual(all.agentBridge.tasks[0].callbackTargets, ['OnWindows', 'OnLinux']);
+  assert.deepEqual(
+    all.agentBridge.tasks[0].relationships.map((x) => x.profileIds),
+    [[0], [1]],
+  );
+  const pc = await inspectProjectWithAgents(dir, { controller: 'PC' });
+  assert.equal(pc.profile.agentHost, 'windows');
+  assert.deepEqual(pc.agentBridge.tasks[0].callbackTargets, ['OnWindows']);
+});
+
+test('unordered Pipeline roots are independent unless a load order is supplied', (t) => {
+  const dir = fixture(t, {
+    'interface.json': { task: [entry('Start')] },
+    'resource/base/pipeline/a.json': { Start: { action: 'Click', next: 'Missing' } },
+    'resource/alt/pipeline/b.json': { Start: { action: 'Command' }, Missing: { action: 'Swipe' } },
+  });
+  const all = inspectProject(dir);
+  assert.equal(all.profile.combinations.length, 2);
+  assert.equal(all.profile.loadedFiles, 2);
+  assert.deepEqual(all.graph.tasks[0].missing, ['Missing']);
+  assert.equal(all.kinds.unknown, 1);
+  assert.match(all.warnings[0], /分别分析/);
+  const explicit = inspectProject(dir, {
+    pipelineRoots: ['resource/base/pipeline', 'resource/alt/pipeline'],
+  });
+  assert.equal(explicit.profile.combinations.length, 1);
+  assert.deepEqual(explicit.graph.tasks[0].missing, []);
+  assert.equal(explicit.kinds.mixed, 1);
+});
+
+test('an inferred base is shared but a controller attachment is never reused as a base', (t) => {
+  const dir = fixture(t, {
+    'interface.json': {
+      controller: [{ name: 'PC' }, { name: 'Phone', attach_resource_path: ['resource/adb'] }],
+      task: [entry('Start')],
+    },
+    'resource/base/pipeline/a.json': { Start: { action: 'Click' } },
+    'resource/adb/pipeline/b.json': { Start: { action: 'Command' } },
+  });
+  const r = inspectProject(dir);
+  assert.deepEqual(
+    r.profile.combinations.map((c) => c.layers),
+    [['resource/base/pipeline'], ['resource/base/pipeline', 'resource/adb/pipeline']],
+  );
+  assert.equal(r.kinds.mixed, 1);
+  assert.equal(inspectProject(dir, { controller: 'PC' }).kinds.builtin, 1);
+});
+
+test('empty compatible combinations keep separate counts and never invent a denominator', async (t) => {
+  const dir = fixture(t, {
+    'interface.json': {
+      controller: [{ name: 'A' }, { name: 'B' }],
+      resource: [{ name: 'Base', path: ['resource'] }],
+      task: [{ ...entry('Missing'), resource: ['Absent'] }],
+    },
+    'resource/pipeline/a.json': { Start: { action: 'Click' } },
+  });
+  const r = await inspectProjectWithAgents(dir);
+  assert.deepEqual(
+    r.profile.combinations.map((c) => c.taskCount),
+    [0, 0],
+  );
+  assert.equal(r.profile.totalTasks, 1);
+  assert.equal(r.graph.nodeCount, 1);
+  assert.equal(r.agentBridge.total, 0);
+  assert.equal(r.agentBridge.mainFlows.share, null);
+  assert.doesNotMatch(chart(r) + markdownReport(r) + htmlReport(r), /NaN|undefined/);
 });
 
 test('unresolved and source-only inputs never manufacture a score', (t) => {
@@ -112,7 +316,10 @@ test('custom source roots override default exclusions only above the specified p
     'tools/auto/tests/test.py': 'pass',
     'agent/main.py': 'x'.repeat(30),
   });
-  const r = inspectProject(dir, { agentRoots: ['agent', 'tools/auto'], pipelineRoots: ['tools/pack/flow'] });
+  const r = inspectProject(dir, {
+    agentRoots: ['agent', 'tools/auto'],
+    pipelineRoots: ['tools/pack/flow'],
+  });
   assert.equal(r.sources.agentBytes, 80030);
   assert.equal(r.builtinShare, 0);
   assert.ok(r.sources.pipelineShare < 0.001);
@@ -152,15 +359,22 @@ test('Git inventories omit untracked files and honor working-tree edits to track
 });
 
 test('untrusted labels cannot inject SVG, Markdown or workflow commands', (t) => {
+  const hostile = 'Bad\n::warning:: @team|<script>';
   const dir = fixture(t, {
-    'interface.json': { name: '<script>\\\n![x](test)', task: [{ name: '@user|\n::error::', entry: 'Go' }] },
+    'interface.json': {
+      name: '<script>\\\n![x](test)',
+      resource: [{ name: hostile, path: ['.'] }],
+      controller: [{ name: 'Phone' }, { name: 'PC' }],
+      task: [{ name: '@user|\n::error::', entry: 'Go' }],
+    },
     'pipeline/nodes.json': { Go: { action: 'Click' } },
   });
-  const result = inspectProject(dir);
+  const result = inspectProject(dir, { resource: hostile });
   writeReports(join(dir, 'out'), result);
   assert.doesNotMatch(readFileSync(join(dir, 'out/report.html'), 'utf8'), /<script>/);
   assert.doesNotMatch(chart(result), /<script>/);
-  assert.doesNotMatch(markdownReport(result), /<script>|!\[|@user|\n::error/);
+  assert.doesNotMatch(markdownReport(result), /<script>|!\[|@user|@team|\n::/);
+  assert.doesNotMatch(textReport(result), /\n::/);
   const json = JSON.parse(readFileSync(join(dir, 'out/report.json')));
   assert.equal(json.builtinShare, 1);
 });

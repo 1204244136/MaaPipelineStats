@@ -4,7 +4,7 @@
 
 [![示例报告](examples/report/summary.svg)](examples/report/report.md)
 
-上图来自仓库内的[演示项目](examples/demo)。[任务明细](examples/report/report.md)和[机器可读报告](examples/report/report.json)使用同一份分析结果。
+默认分析项目声明的**全部兼容资源包与控制器组合**。上图的[演示项目](examples/demo)有 3 种兼容组合，分别可用 3、2、3 项任务。共用任务只计一次，合计 4 项。[任务明细](examples/report/report.md)和[机器可读报告](examples/report/report.json)使用同一份分析结果。
 
 ## 本地使用
 
@@ -23,14 +23,16 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 | `report.html` | 离线交互报告。可搜索任务、节点或组件，按主流程、回调和操作类型筛选，展开查看源码位置与未决项 |
 | `report.md` | 逐任务查看入口、分支、判定、节点样例与未解析引用 |
 | `report.json` | 查看完整文件清单、资源层顺序、任务证据及原始计数 |
-| `summary.svg` | 展示主流程分布、两侧主导比例和静态分析限制 |
+| `summary.svg` | 展示两侧主导比例、各主流程分类的任务数和 Agent 源码语言 |
 | `badge.svg` | 展示主要由 Pipeline 实现的任务百分比和分数，例如 ![示例徽章](examples/report/badge.svg) |
 
 ## 怎么看结果
 
+摘要图中，分类徽标的数字表示任务数，底色对应上方的分布条。Agent 语言徽标按纳入统计的源码字节数从多到少排列，反映整个项目的源码构成，不能据此判断某项任务实际调用了哪些语言。语言图标取自 [Simple Icons](https://github.com/simple-icons/simple-icons/tree/6.23.0/icons)，已嵌入 SVG，可离线查看。
+
 首页按任务回答“自动化任务是怎么实现的？”。打开本地 [report.html](examples/report/report.html)，点击分类卡片筛选，悬停或按 Tab 查看定义和示例，按 Esc 关闭提示。可以搜索任务、节点和组件，隐藏仅见单步的任务。筛选只改变列表。展开任务可查主路径、资源分支、代码调用位置、返回点和未决项。
 
-**主要由 Pipeline 实现的任务占比** = （纯 Pipeline + Pipeline 主导）÷ 当前配置的全部 PI 任务。每项任务一票。Agent 侧合并纯 Agent 与 Agent 主导。混合实现单列，不给两边各分一半。待确认留在分母中。上限展示把全部待确认都划入 Pipeline 的假设，不是统计置信区间。没有任务时比率为空。
+**主要由 Pipeline 实现的任务占比** = （纯 Pipeline + Pipeline 主导）÷ 所选范围内的全部 PI 任务。每项任务一票。Agent 侧合并纯 Agent 与 Agent 主导。混合实现单列，不给两边各分一半。待确认留在分母中。上限展示把全部待确认都划入 Pipeline 的假设，不是统计置信区间。没有任务时比率为空。
 
 | 实现方式 | 判断依据 |
 | --- | --- |
@@ -39,7 +41,7 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 | 混合实现 | 资源组织阶段，代码还选择业务路线、控制循环或调度独立阶段 |
 | Agent 主导 | 代码安排流程，资源提供子任务、动作或识别 |
 | 纯 Agent | 业务只见外部实现，资源可以有入口检查、转发或通知。外部命令也归在这里 |
-| 待确认 | 关键实现、调度目标或可执行步骤缺失，无法稳定归类 |
+| 待确认 | 关键实现、调度目标或可执行步骤缺失，或各组合的主流程归属无法统一 |
 
 **单步**是附加标志。只有一次可见操作边界时也能区分内置操作与外部实现，但不能据此推断内部复杂度。已有分类仍可带“部分证据”，表示存在未解决的信息。总览里的主流程、内置操作和子任务调用允许重叠。
 
@@ -58,7 +60,7 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 
 ### 全路径统计与兼容字段
 
-原有 **Pipeline 独立编排率** 和 **Pipeline 参与编排率** 保留在 JSON 与 Markdown 的全路径详情里。两项比率的分母都是当前资源包、控制器选中的全部 PI 任务。每个任务一票。没有选中任务时显示破折号。
+原有 **Pipeline 独立编排率** 和 **Pipeline 参与编排率** 保留在 JSON 与 Markdown 的全路径详情里。两项比率的分母都是所选范围内去重后的 PI 任务数。没有选中任务时显示破折号。
 
 | 编排分类 | 证据 |
 | --- | --- |
@@ -78,7 +80,7 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 
 每项任务计算 `B / (B + C + D)`，再对分母非零的任务等权平均。B 是资源中实际发现的内置识别与动作，C 是非透明 Custom 或外部命令，D 是代码直接执行的能力。B 和 C 按节点名与识别或动作分别去重，组合识别中的同类能力合计一次。D 按源码调用点与操作类型去重，临时节点内的操作按节点名与操作类型去重。转发、通知和空操作不增加内置能力。该比例反映已解析部分。部分信息缺失的任务仍可能有可统计的能力。
 
-报告还保留**仅资源图**对照。此图加载同一份默认配置，但不跨越 Agent。它按节点分别计内置和外部证据，取可判定任务的平均值。示例中三项比例分别为 100%、50%、0%，预留入口待确认，因此资源图为 50%。两种比例的统计单位不同，不应把差值全部归因于回调。
+报告还保留**仅资源图**对照。它使用各组合相同的资源层和默认选项，追踪到 Agent 边界为止。按节点分别计内置和外部证据，取可判定任务的平均值。示例中三项比例分别为 100%、50%、0%，预留入口待确认，因此资源图为 50%。两种比例的统计单位不同，不应把差值全部归因于回调。
 
 ### 证据与覆盖率
 
@@ -102,11 +104,24 @@ node bin/cli.js examples/demo --controller ADB --out maa-stats/demo-adb
 
 ## 选择分析范围
 
+不传参数时，分析器在每组兼容配置下分别加载资源、控制器附加层和默认选项，应用任务和选项的可用范围，并按控制器能确定的宿主平台解析 Agent。互斥配置的节点不会相互覆盖。只传一个筛选条件时，另一侧仍保留全部兼容项。
+
+```sh
+node bin/cli.js examples/demo                                 # 3 组，共 4 项任务
+node bin/cli.js examples/demo --controller Win32              # 2 组，共 3 项任务
+node bin/cli.js examples/demo --resource Base --controller Win32  # 1 组，共 2 项任务
+```
+
+- **任务去重**以主文件和导入文件中的任务声明为单位。至少在一组中可用就纳入统计。多个声明即使共用入口也分别计数。某项任务适用的组合数不会增加它的权重。
+- **分类差异**可在 HTML 和 Markdown 的任务详情查看。各组主流程一致时沿用该分类。「纯 Pipeline」与「Pipeline 主导」合并为「Pipeline 主导」，Agent 侧同理。其他主流程分歧列为「待确认」。全路径编排与入口归属各自比较，不一致的那一项列为「待确认」。所有适用组合都为单步时才标为单步，任一组合确认业务回调就计为已定位。
+- **节点和能力**先在各组合内独立追踪，再按原有去重规则取并集。只在实际出现分支的组合里记录分支节点。资源图在任一适用组合缺少判定依据时，该任务的资源图分类为「待确认」。同一份源码、注册名或调用点不会因重复出现在多个组合而重复计数。
+- **JSON 明细**中，`profile.filters` 保存筛选条件，`profile.combinations` 逐组给出资源包、控制器、资源层顺序和任务数。`profile.resource`、`profile.controller` 仅在对应值唯一时保留该值，多种加载顺序时顶层 `profile.layers` 为空。多组合报告中的 `profileIds` 是组合数组的下标，从 0 起算。`agentBridge.tasks[].variants` 按结论分组。HTML 和 Markdown 的组合编号从 1 起算。
+
 | 参数 | 行为 |
 | --- | --- |
 | `--interface <路径>` | 指定 PI 文件。默认查找根目录或 `assets/` 下的 `interface.json`、`interface.jsonc` |
-| `--resource <名字>`、`--controller <名字>` | 指定资源包与控制器。默认按声明顺序选择首个兼容组合 |
-| `--pipeline-root <路径>` | 替换自动识别的 Pipeline 目录，可多次指定，按传入顺序叠加。直接指向含节点文件的目录 |
+| `--resource <名字>`、`--controller <名字>` | 按名称筛选。两项都指定时锁定单个组合。名称不存在或组合不兼容时报错 |
+| `--pipeline-root <路径>` | 为各组合替换 Pipeline 目录，可多次指定，按传入顺序叠加。没有声明加载路径且未传此参数时，分别分析发现的各个 Pipeline 目录 |
 | `--agent-root <路径>` | 替换 Agent 源码搜索范围，可多次指定 |
 | `--exclude <路径>` | 按完整文件或目录前缀排除，可多次指定，不使用 glob |
 | `--out <目录>` | 写入五份报告，可覆盖同名报告。相对于当前命令行目录 |
@@ -121,7 +136,7 @@ node bin/cli.js ../project --resource Base --controller ADB --agent-root backend
 
 ## GitHub Actions
 
-仓库当前为私有。默认可在本仓库使用 `uses: ./`。其他仓库需要先具备[访问此私有 Action 的权限](https://docs.github.com/en/actions/how-tos/reuse-automations/share-across-private-repositories)。下面展示有访问权限时的用法，稳定复用时可将 `main` 固定到审核过的提交。
+在被测项目的 `.github/workflows/` 目录下添加以下工作流。示例跟随 `main` 分支更新。需要固定版本时，可把 `@main` 替换为已审核的完整提交 SHA。
 
 ```yaml
 name: Pipeline stats
@@ -148,7 +163,7 @@ jobs:
 
 Action 已打包依赖，自动写入 Job Summary。可选输入 `interface`、`resource`、`controller` 与 CLI 一致。`agent-roots`、`pipeline-roots` 和 `exclude` 每行写一个路径。主流程输出为 `pipeline-led-percent`、`pipeline-led-upper-percent`、`agent-led-percent`、`main-mixed-count`、`main-unknown-count`、`main-single-count`。保留入口分组计数 `entry-pipeline-count`、`entry-agent-count`、`entry-joint-count`、`entry-single-count`、`entry-unknown-count`。输出 `independent-percent`、`participation-percent`、`expanded-builtin-percent`、`registration-percent`、`dynamic-percent` 为 0–100 数值，无分母时为空。计数包括 `callback-count`、`unknown-count` 和 `partial-count`。保留资源图的 `builtin-percent`、`task-count`、`assessed-count`、`delegated-count` 和源码的 `pipeline-percent`。
 
-默认流程只生成报告，不提交或发布文件。要嵌入 README，可将所选 SVG 保存到被测仓库中的文档目录，再用相对路径引用。
+Action 默认只生成报告并写入 Job Summary。上面的工作流还会上传报告作为构建产物。详细报告包含任务名、节点名和源码相对路径，公开前请检查内容。若只需在 README 展示摘要，可将 `summary.svg` 或 `badge.svg` 保存到文档目录，再用相对路径引用。
 
 ## 静态分析边界
 

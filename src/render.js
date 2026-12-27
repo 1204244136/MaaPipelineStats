@@ -1,5 +1,6 @@
 import { callbackText } from './entry.js';
 import { labels } from './main-flow.js';
+import { languageIcons, pipelineIcon } from './language-icons.js';
 const categories = {
   builtin: ['仅内置', '#087e72'],
   mixed: ['混合', '#4774c6'],
@@ -13,7 +14,51 @@ const clean = (value) =>
 const xml = (value) => clean(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const md = (value) => xml(value).replace(/[\\|*_~@!\x60[\]()#]/g, (c) => '&#' + c.charCodeAt(0) + ';');
 const qty = (n) => n.toLocaleString('en-US');
-const profile = (r) => [r.profile.resource, r.profile.controller].filter(Boolean).join(' / ') || '默认目录';
+export const combinationName = (c) =>
+  [c.resource, c.inferredRoot, c.controller].filter(Boolean).join(' / ') || '默认目录';
+export function profile(r) {
+  const { filters, combinations } = r.profile;
+  if (!combinations || !filters) return combinationName(r.profile);
+  const n = combinations.length;
+  if (filters.resource && filters.controller) return combinationName(filters);
+  if (filters.resource) return `资源 ${filters.resource} · 全部兼容控制器（${n} 组）`;
+  if (filters.controller) return `控制器 ${filters.controller} · 全部兼容资源（${n} 组）`;
+  if (combinations[0]?.inferredRoot) return `全部推断目录 · ${n} 组`;
+  if (n === 1 && !combinations[0].resource && !combinations[0].controller) return '默认目录';
+  return `全部兼容组合 · ${n} 组`;
+}
+
+export const scopeNote =
+  '各组合分别分析，共用任务只计一次。纯 Pipeline 和 Pipeline 主导合并为 Pipeline 主导，Agent 侧同理。其他主流程分歧列为待确认。';
+const scopeIds = (ids) => '组合 ' + ids.map((id) => id + 1).join('、');
+export function evidenceScope(task, record) {
+  return record.profileIds?.length < task.profileIds?.length ? ' · ' + scopeIds(record.profileIds) : '';
+}
+export function taskScope(r, t, short = false) {
+  if (!t.profileIds) return '';
+  const n = r.profile.combinations.length;
+  if (t.profileIds.length === n) return '全部组合';
+  return short ? `适用 ${t.profileIds.length}/${n} 组` : scopeIds(t.profileIds);
+}
+
+function scopeLines(r) {
+  const combos = r.profile.combinations ?? [];
+  const lines = ['分析范围　' + md(profile(r)), ''];
+  if (combos.length > 1)
+    lines.push(
+      '<details><summary>查看组合及任务数</summary>',
+      '',
+      ...combos.map((c, i) => `${i + 1}. ${md(combinationName(c))} · ${c.taskCount} 个任务`),
+      '',
+      scopeNote,
+      '',
+      '</details>',
+      '',
+    );
+  else if (combos.length && profile(r) !== combinationName(combos[0]))
+    lines[0] += '（' + md(combinationName(combos[0])) + '）';
+  return lines;
+}
 const coverage = (r) => r.assessed + '/' + r.graph.tasks.length;
 
 const classes = {
@@ -23,6 +68,24 @@ const classes = {
   single: ['单步', '#8462a1'],
   unknown: ['待确认', '#8a9bac'],
 };
+const entryLabels = {
+  pipeline: 'Pipeline',
+  agent: 'Agent',
+  joint: '双方',
+  single: '单步',
+  unknown: '待确认',
+};
+const callbackLabels = { confirmed: '已定位回调', unresolved: '回调待确认', none: '未见回调' };
+export function variantText(v) {
+  return [
+    scopeIds(v.profileIds),
+    labels[v.kind],
+    '全路径 ' + classes[v.classification][0],
+    '入口 ' + entryLabels[v.firstDecision],
+    callbackLabels[v.callback],
+    '内置占比 ' + percent(v.builtinShare),
+  ].join(' · ');
+}
 const operationLabels = {
   task: '子任务',
   postTask: '投递任务',
@@ -37,7 +100,7 @@ const operationLabels = {
   notify: '通知',
 };
 const fractions = (x) => (x.total ? x.resolved + '/' + x.total : '—');
-const overview = (b) =>
+const overview = (b, { includePartial = true } = {}) =>
   b
     ? [
         '主要由 Pipeline 实现 ' +
@@ -46,8 +109,8 @@ const overview = (b) =>
           b.mainFlows.pipeline +
           '/' +
           b.total +
-          '） · 将待确认全部计入时上限 ' +
-          percent(b.mainFlows.upper) +
+          '）' +
+          (b.mainFlows.counts.unknown ? ' · 将待确认全部计入时上限 ' + percent(b.mainFlows.upper) : '') +
           ' · 主要由 Agent 实现 ' +
           percent(b.mainFlows.agentShare),
         Object.entries(labels)
@@ -80,12 +143,10 @@ const overview = (b) =>
           fractions(b.coverage.dynamicSites) +
           '  ·  改图参数解析 ' +
           fractions(b.coverage.mutationSites) +
-          '  ·  信息不全 ' +
-          b.partial +
-          ' 个任务',
+          (includePartial ? `  ·  信息不全 ${b.partial} 个任务` : ''),
       ]
     : [];
-function bridgeReport(b) {
+function bridgeReport(b, r) {
   if (!b) return [];
   const lines = [
     '### 自动化任务是怎么实现的？',
@@ -104,7 +165,8 @@ function bridgeReport(b) {
       b.total +
       ' 个任务。纯 Pipeline 和 Pipeline 主导计入分子。混合实现和待确认保留在分母中。仅见单步 ' +
       b.mainFlows.single +
-      ' 个。上限只考虑待确认项。',
+      ' 个。' +
+      (b.mainFlows.counts.unknown ? '上限只考虑待确认项。' : ''),
     '',
     ...overview(b)
       .slice(2)
@@ -123,22 +185,24 @@ function bridgeReport(b) {
     '',
     '| 任务 | 主流程 | Agent 调回了什么 | 新增节点 | 内置 / 外部 / 直接 | 内置占比 | 未决项 |',
     '| --- | --- | --- | ---: | ---: | ---: | ---: |',
-    ...b.tasks.map(
-      (t) =>
+    ...b.tasks.map((t) => {
+      const scope = taskScope(r, t, true);
+      return (
         '| ' +
         [
-          md(t.name),
-          labels[t.mainFlow.kind],
+          md(t.name) + (scope ? '<br><small>' + md(scope) + '</small>' : ''),
+          labels[t.mainFlow.kind] + (t.variants?.length > 1 ? '（组合有差异）' : ''),
           callbackText(t),
           t.additionalCount,
           [t.builtin, t.custom, t.direct].join(' / '),
           percent(t.builtinShare),
           t.diagnostics.length + t.profileIssues.length,
         ].join(' | ') +
-        ' |',
-    ),
+        ' |'
+      );
+    }),
     '',
-    '新增节点只统计相对于同一默认配置多找到的资源节点。内置占比按已发现的能力计算，未决项可能影响结果。',
+    '新增节点按任务比较展开前后的可达节点集合。各组合的能力去重后计算内置占比，未决项可能影响结果。',
     '',
     '<details><summary>全路径统计和逐任务证据</summary>',
     '',
@@ -159,7 +223,9 @@ function bridgeReport(b) {
     '',
   ];
   for (const t of b.tasks) {
-    lines.push('#### ' + md(t.name) + ' · ' + md(t.entry), '');
+    const scope = taskScope(r, t);
+    lines.push('#### ' + md(t.name) + ' · ' + md(t.entry) + (scope ? ' · ' + md(scope) : ''), '');
+    if (t.variants?.length > 1) for (const v of t.variants) lines.push('- ' + md(variantText(v)));
     lines.push('- 主流程　' + md(t.mainFlow.explanation));
     for (const x of t.mainFlow.calls.slice(0, 3))
       lines.push(
@@ -169,16 +235,18 @@ function bridgeReport(b) {
           md(x.component) +
           ' → ' +
           md(x.target) +
-          (x.resume ? ' → 返回 ' + md(x.component) : '（异步投递）'),
+          (x.resume ? ' → 返回 ' + md(x.component) : '（异步投递）') +
+          md(evidenceScope(t, x)),
       );
     lines.push('- 入口　' + md(t.firstDecision.explanation), '- 全路径　' + classes[t.classification][0]);
-    if (t.classification === 'unknown' && !t.partial) lines.push('- 尚无足够的有效操作或编排证据。');
+    if (t.classification === 'unknown' && !t.partial && !(t.variants?.length > 1))
+      lines.push('- 尚无足够的有效操作或编排证据。');
     if (t.pipelineEvidence.length)
       lines.push(
         '- Pipeline 跳转样例　' +
           t.pipelineEvidence
             .slice(0, 2)
-            .map((e) => md(e.from) + ' → ' + e.to.slice(0, 4).map(md).join('、'))
+            .map((e) => md(e.from) + ' → ' + e.to.slice(0, 4).map(md).join('、') + md(evidenceScope(t, e)))
             .join('　/　'),
       );
     if (t.agentEvidence.length)
@@ -206,7 +274,8 @@ function bridgeReport(b) {
           ' · ' +
           md(e.file) +
           ' L' +
-          e.line,
+          e.line +
+          md(evidenceScope(t, r)),
       );
     }
     if (
@@ -223,7 +292,8 @@ function bridgeReport(b) {
             md(r.pipelineNode) +
             ' → ' +
             md(r.name ?? '未命名') +
-            (r.registration ? ' · ' + md(r.registration.file) + ' L' + r.registration.line : ''),
+            (r.registration ? ' · ' + md(r.registration.file) + ' L' + r.registration.line : '') +
+            md(evidenceScope(t, r)),
         );
     }
     for (const item of [...t.profileIssues, ...t.diagnostics].slice(0, 5)) lines.push('- 未决　' + md(item));
@@ -234,12 +304,13 @@ function bridgeReport(b) {
   lines.push('</details>', '', '### 仅按资源与默认选项统计', '');
   return lines;
 }
-export function textReport(r) {
+export function textReport(r, options) {
   const { graph: g, sources: s } = r;
   return (
     [
       clean(r.project) + '  ·  ' + clean(profile(r)),
-      ...overview(r.agentBridge),
+      ...(r.profile.combinations?.length > 1 ? ['按 PI 任务去重，共 ' + g.tasks.length + ' 项。'] : []),
+      ...overview(r.agentBridge, options),
       '资源图任务平均内置占比  ' + percent(r.builtinShare) + '  ·  可判定 ' + coverage(r),
       Object.entries(categories)
         .map(([k, [label]]) => label + ' ' + r.kinds[k])
@@ -271,7 +342,8 @@ export function markdownReport(r) {
   const lines = [
     '## ' + md(r.project) + ' · MaaPipelineStats',
     '',
-    ...bridgeReport(r.agentBridge),
+    ...scopeLines(r),
+    ...bridgeReport(r.agentBridge, r),
     '**资源图任务平均内置占比 ' +
       percent(r.builtinShare) +
       '**　可判定 ' +
@@ -280,9 +352,7 @@ export function markdownReport(r) {
       percent(s.pipelineShare) +
       '**',
     '',
-    '当前组合为 ' +
-      md(profile(r)) +
-      '，共选入 ' +
+    '共选入 ' +
       g.tasks.length +
       ' / ' +
       r.profile.totalTasks +
@@ -352,7 +422,16 @@ export function markdownReport(r) {
     '',
   ];
   for (const task of g.tasks) {
-    lines.push('- **' + md(task.name) + '** → ' + md(task.entry) + '（' + md(task.file) + '）');
+    lines.push(
+      '- **' +
+        md(task.name) +
+        '** → ' +
+        md(task.entry) +
+        '（' +
+        md(task.file) +
+        '）' +
+        (task.profileIds ? ' · ' + md(taskScope(r, task)) : ''),
+    );
     for (const [key, label] of [
       ['builtin', '内置'],
       ['custom', '外部'],
@@ -369,7 +448,7 @@ export function markdownReport(r) {
     '',
     '</details>',
     '',
-    '仅反映静态可达关系。仅展开可静态解析的默认配置和 Agent 调用，不能据此推断运行耗时、开发工作量或项目质量。',
+    '仅反映静态可达关系。只展开各组合中可静态解析的默认选项和 Agent 调用，不能据此推断运行耗时、开发工作量或项目质量。',
     '',
   );
   return lines.join('\n');
@@ -386,98 +465,178 @@ function shorten(value, units) {
   return str;
 }
 
+const flowColors = {
+  purePipeline: '#00675e',
+  pipelineLed: '#208462',
+  mixed: '#4869b6',
+  agentLed: '#b85619',
+  pureAgent: '#963e49',
+  unknown: '#64768a',
+};
+// Keep the legend in bar order. Share the spare width between the labels so
+// the badges line up with the ends of the bar even for multi-digit counts.
+function distribution(r) {
+  const b = r.agentBridge;
+  const parts = b ? b.mainFlows.counts : r.kinds;
+  const total = r.graph.tasks.length;
+  const entries = Object.keys(b ? labels : categories).map((key) => {
+    const [label, color] = b ? [labels[key], flowColors[key]] : categories[key];
+    const count = parts[key];
+    const labelWidth = Array.from(label, (c) => (c.charCodeAt(0) > 127 ? 13 : 7)).reduce((s, n) => s + n, 0);
+    return { label, color, count, labelWidth, countWidth: 16 + 8 * Math.max(2, String(count).length) };
+  });
+  const gap = 8;
+  const spare = (row) => 696 - row.reduce((sum, e) => sum + e.labelWidth + e.countWidth + gap, -gap);
+  const columns = spare(entries) < 10 * entries.length ? Math.ceil(entries.length / 2) : entries.length;
+  let x = 32;
+  const bars = entries.map(({ count, color }) => {
+    const width = total ? (count / total) * 696 : 0;
+    const bar = `<rect x="${x}" y="236" width="${width}" height="12" fill="${color}"/>`;
+    x += width;
+    return bar;
+  });
+  let y = 262;
+  for (let i = 0; i < entries.length; i += columns) {
+    const row = entries.slice(i, i + columns);
+    const extra = spare(row) / row.length;
+    x = 32;
+    for (const { label, color, count, labelWidth, countWidth } of row) {
+      const split = Math.round(x + labelWidth + extra) - Math.round(x);
+      const w = split + countWidth;
+      bars.push(`<g transform="translate(${Math.round(x)} ${y})">
+<rect width="${w}" height="24" rx="4" fill="#35495b"/><path fill="${color}" d="M${split} 0h${countWidth - 4}q4 0 4 4v16q0 4-4 4H${split}Z"/>
+<text class="tag" x="${split / 2}" y="16.5">${label}</text><text class="tag count" x="${split + countWidth / 2}" y="16.5">${count}</text></g>`);
+      x += labelWidth + extra + countWidth + gap;
+    }
+    y += 32;
+  }
+  return { svg: bars.join('\n'), bottom: y - gap };
+}
+
+// Text advances and colors from the flat Shields badges in MaaFramework's
+// README. Use the same 20-unit layout for languages absent from that list.
+const badgeStyles = {
+  Pipeline: [43, '#876f69'],
+  'C++': [25, '#00599c'],
+  C: [7, '#455a73'],
+  'C#': [17, '#239120'],
+  Go: [15, '#007d9c', '#00add8'],
+  Python: [39, '#3776ab'],
+  JavaScript: [57, '#f7df1e', '#000'],
+  TypeScript: [59, '#8a2be2', '#3178c6'],
+  Rust: [25, '#000000'],
+  Java: [25, '#ac391c'],
+  Kotlin: [31, '#7f52ff'],
+  Lua: [19, '#000080'],
+  Swift: [27, '#c24024'],
+  Dart: [25, '#0175c2'],
+};
+const badgeScale = 23 / 20;
+const badgeShade =
+  '<defs><linearGradient id="badge-shade" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient></defs>';
+
+function technologyBadge(name) {
+  const [length, color, ink = '#fff'] = badgeStyles[name] ?? [7 * name.length, '#455a73'];
+  const icon = name === 'Pipeline' ? pipelineIcon : languageIcons[name];
+  const width = length + (icon ? 28 : 10);
+  const center = width - 5 - length / 2;
+  const light = name === 'JavaScript';
+  const label = xml(name);
+  return {
+    width: Math.ceil(width * badgeScale),
+    render: (
+      x,
+      y,
+    ) => `<g transform="translate(${x} ${y})"><g transform="scale(${badgeScale})" class="technology">
+<rect width="${width}" height="20" rx="3" fill="${color}"/><rect width="${width}" height="20" rx="3" fill="url(#badge-shade)"/>
+${icon ? `<path transform="translate(5 3) scale(.58333333)" fill="${ink}" d="${icon}"/>` : ''}
+<text x="${center}" y="15" textLength="${length}" style="fill:${light ? '#ccc' : '#010101'};fill-opacity:.3" aria-hidden="true">${label}</text>
+<text x="${center}" y="14" textLength="${length}" style="fill:${light ? '#333' : '#fff'}">${label}</text></g></g>`,
+  };
+}
+
+const pipelineBadge = technologyBadge('Pipeline').render(186, 80);
+
+function languageBadges(sources, hasBridge) {
+  const languages = Object.entries(sources.languages)
+    .filter(([, bytes]) => bytes > 0)
+    .sort(([a, x], [b, y]) => y - x || a.localeCompare(b, 'en'))
+    .map(([name]) => name);
+  const description = languages.length ? 'Agent 源码语言　' + languages.join('、') : '未检测到 Agent 源码';
+  // Without bridge analysis the right heading describes Pipeline bytes, so
+  // use the caption below the percentage for the Agent languages instead.
+  let x = hasBridge ? 550 : 498;
+  const top = hasBridge ? 80 : 158;
+  let extra = 0;
+  const items = [];
+  if (!languages.length) {
+    items.push(`<text x="${hasBridge ? x : 410}" y="${top + 16}" class="small">${description}</text>`);
+  } else if (!hasBridge) {
+    items.push('<text x="410" y="174" class="small">Agent 源码</text>');
+  }
+  for (const name of languages) {
+    const badge = technologyBadge(name);
+    if (x + badge.width > 728) {
+      x = 410;
+      extra += 29;
+    }
+    items.push(badge.render(x, top + extra));
+    x += badge.width + 6;
+  }
+  return { svg: items.join('\n'), description, extra };
+}
+
 export function chart(r) {
   const total = r.graph.tasks.length;
   const b = r.agentBridge;
-  const title = xml(shorten(r.project, 28));
-  let cursor = 32;
-  const parts = b ? b.mainFlows.counts : r.kinds;
-  const groupLabels = {
-    purePipeline: '纯 P',
-    pipelineLed: 'P 主导',
-    mixed: '混合',
-    agentLed: 'A 主导',
-    pureAgent: '纯 A',
-    unknown: '待确认',
-  };
-  const colors = ['#007267', '#389c79', '#4869b6', '#bd611e', '#973e44', '#8496a5'];
-  const palette = Object.fromEntries(Object.keys(labels).map((k, i) => [k, [labels[k], colors[i]]]));
-  const blocks = Object.entries(b ? palette : categories)
-    .map(([key, [label, color]], i) => {
-      const width = total ? (parts[key] / total) * 696 : 0;
-      const x = 32 + (b ? 117 : 176) * i;
-      const block =
-        '<rect x="' + cursor + '" y="236" width="' + width + '" height="12" fill="' + color + '"/>';
-      cursor += width;
-      return (
-        block +
-        '<circle cx="' +
-        (x + 5) +
-        '" cy="273" r="5" fill="' +
-        color +
-        '"/>' +
-        '<text x="' +
-        (x + 19) +
-        '" y="278" class="label">' +
-        (b ? groupLabels[key] : label) +
-        '　' +
-        parts[key] +
-        '</text>'
-      );
-    })
-    .join('\n');
+  const legend = distribution(r);
+  const languages = languageBadges(r.sources, Boolean(b));
+  const height = legend.bottom + languages.extra + 24;
   return (
-    '<svg xmlns="http://www.w3.org/2000/svg" width="760" height="335" viewBox="0 0 760 335" role="img" aria-labelledby="title desc">\n' +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="${height}" viewBox="0 0 760 ${height}" role="img" aria-labelledby="title desc">\n` +
     '<title id="title">' +
-    title +
+    xml(r.project) +
     ' · MaaPipelineStats</title><desc id="desc">' +
-    xml(textReport(r)) +
+    xml(textReport(r, { includePartial: false }) + languages.description) +
     '</desc>\n' +
-    '<style>text{font-family:Inter,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#142d41}.label{font-size:15px;font-weight:600}.small{font-size:13px;fill:#52687b}.value{font-size:43px;font-weight:700;letter-spacing:-1px}</style>\n' +
-    '<rect x=".5" y=".5" width="759" height="334" rx="16" fill="#fff" stroke="#d3dfe7"/>\n' +
-    '<path d="M33 34H48L56 26M48 34L56 42" fill="none" stroke="#087e72" stroke-width="3"/>' +
-    '<g fill="#087e72"><circle cx="33" cy="34" r="4"/><circle cx="56" cy="26" r="4"/><circle cx="56" cy="42" r="4"/></g>' +
-    '<text x="73" y="41" font-size="21" font-weight="700">' +
-    title +
+    '<style>text{font-family:Inter,"Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#142d41}.label{font-size:15px;font-weight:600}.small{font-size:13px;fill:#52687b}.value{font-size:43px;font-weight:700;letter-spacing:-1px}.tag{fill:white;font-size:13px;font-weight:500;text-anchor:middle}.count{font-weight:700}.technology text{font:400 11px Verdana,Geneva,"DejaVu Sans",sans-serif;text-anchor:middle;text-rendering:geometricPrecision}</style>\n' +
+    badgeShade +
+    `<rect x=".5" y=".5" width="759" height="${height - 1}" rx="16" fill="#fff" stroke="#d3dfe7"/>\n` +
+    '<text x="32" y="41" font-size="21" font-weight="700">' +
+    xml(shorten(r.project, 28)) +
     '</text>\n' +
-    '<text x="728" y="39" text-anchor="end" class="small">' +
-    xml(shorten(profile(r), 38)) +
-    '</text>\n' +
-    '<path d="M32 62H728M380 83V184" stroke="#e1e8ed"/>' +
+    '<text x="728" y="40" text-anchor="end" font-size="17" font-weight="600" style="fill:#52687b">MaaPipelineStats</text>\n' +
+    `<path d="M32 62H728M380 83V${184 + languages.extra}" stroke="#e1e8ed"/>` +
+    `<g transform="translate(0 ${Math.round(languages.extra / 2)})">` +
     '<text x="32" y="97" class="label">' +
     (b ? '主要由 Pipeline 实现' : '任务平均内置占比') +
-    '</text><text x="32" y="146" class="value" style="fill:#087e72">' +
+    '</text>' +
+    (b ? pipelineBadge : '') +
+    '<text x="32" y="146" class="value" style="fill:#087e72">' +
     percent(b ? b.mainFlows.share : r.builtinShare) +
     '</text>\n' +
     '<text x="32" y="174" class="small">' +
-    (b
-      ? b.mainFlows.pipeline + '/' + total + ' 个任务 · 含待确认上限 ' + percent(b.mainFlows.upper)
-      : '可判定 ' + coverage(r) + ' 个任务') +
-    '</text>' +
+    (b ? `${b.mainFlows.pipeline}/${total} 个任务` : '可判定 ' + coverage(r) + ' 个任务') +
+    '</text></g>' +
     '<text x="410" y="97" class="label">' +
     (b ? '主要由 Agent 实现' : 'Pipeline 源码占比') +
-    '</text><text x="410" y="146" class="value">' +
+    '</text>' +
+    languages.svg +
+    `<text x="410" y="${146 + (b ? languages.extra : 0)}" class="value">` +
     (b ? percent(b.mainFlows.agentShare) : percent(r.sources.pipelineShare)) +
     '</text>\n' +
-    '<text x="410" y="174" class="small">' +
-    (b ? b.mainFlows.agent + '/' + total + ' 个任务 · 混合实现 ' + parts.mixed + ' 个' : '按源码字节数统计') +
-    '</text>' +
+    `<g transform="translate(0 ${languages.extra})">` +
+    (b ? `<text x="410" y="174" class="small">${b.mainFlows.agent}/${total} 个任务</text>` : '') +
     '<text x="32" y="220" class="label">' +
     (b ? '主流程分布' : '资源图分布') +
     '</text><text x="728" y="220" class="small" text-anchor="end">' +
     (b
-      ? '内置操作平均占比 ' +
-        percent(b.builtinShare) +
-        ' · 源码占比 ' +
-        percent(r.sources.pipelineShare) +
-        ' · 部分信息缺失 ' +
-        b.partial +
-        ' 个任务'
+      ? '内置操作平均占比 ' + percent(b.builtinShare) + ' · Pipeline 源码占比 ' + percent(r.sources.pipelineShare)
       : '任务 ' + total) +
     '</text>' +
     '<rect x="32" y="236" width="696" height="12" fill="#e1e8ed"/>\n' +
-    blocks +
-    '\n<text x="32" y="314" class="small">MaaPipelineStats</text><text x="728" y="314" class="small" text-anchor="end">P = Pipeline · A = Agent · 静态分析</text>\n</svg>\n'
+    legend.svg +
+    '\n</g></svg>\n'
   );
 }
 

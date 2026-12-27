@@ -138,7 +138,7 @@ function renderInput(option, controller, issue) {
   return substitute(option.pipeline_override);
 }
 
-function permitted(filter, name) {
+export function permitted(filter, name) {
   return !name || filter == null || list(filter).includes(name);
 }
 
@@ -185,7 +185,11 @@ function selectedCases(option, issue) {
   return selected; // Keep declaration order, not the order in default_case.
 }
 
-export function resolveTasks({ pi, fragments, resource = {}, controller = {}, nodes = {}, warnings = [] }) {
+export function warnProfileIssues(warnings, count) {
+  if (count) warnings.push(count + ' 个任务存在无法确定的选项默认值或配置问题，详见任务的 profileIssues。');
+}
+
+export function resolveTasks({ pi, fragments, resource = {}, controller = {}, nodes = {}, warnings }) {
   const records = fragments ?? [{ path: 'interface.json', data: pi }];
   const options = new Map();
   const global = new Set();
@@ -202,7 +206,9 @@ export function resolveTasks({ pi, fragments, resource = {}, controller = {}, no
     for (const task of list(data.task)) {
       if (!object(task) || typeof task.entry !== 'string' || !task.entry)
         throw new Error('Invalid task entry in ' + path);
-      totalTasks++;
+      // Number declarations before filtering so shared tasks keep the same
+      // identity even when a previous declaration is hidden.
+      const taskId = totalTasks++;
       if (!active(task)) continue;
       const name = String(task.name || task.entry);
       if (names.has(name)) throw new Error('Duplicate task name: ' + name);
@@ -257,11 +263,17 @@ export function resolveTasks({ pi, fragments, resource = {}, controller = {}, no
       for (const key of list(controller.option)) processOption(key);
       for (const key of list(task.option)) processOption(key);
       apply(task.pipeline_override, path);
-      entries.push({ name, entry: task.entry, path, override, overrideSources, profileIssues: [...issues] });
+      entries.push({
+        taskId,
+        name,
+        entry: task.entry,
+        path,
+        override,
+        overrideSources,
+        profileIssues: [...issues],
+      });
     }
   }
-  const uncertain = entries.filter((item) => item.profileIssues.length);
-  if (uncertain.length)
-    warnings.push(uncertain.length + ' 个任务存在无法确定的选项默认值或配置问题，详见任务的 profileIssues。');
+  if (warnings) warnProfileIssues(warnings, entries.filter((item) => item.profileIssues.length).length);
   return { entries, totalTasks };
 }

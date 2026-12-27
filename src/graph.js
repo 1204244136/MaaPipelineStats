@@ -174,13 +174,19 @@ function evidence() {
   return { reached: new Set(), builtin: new Set(), custom: new Set() };
 }
 
-function trace({ name, entry }, lookup, union) {
+function includeEvidence(union, seen) {
+  for (const group of ['reached', 'builtin', 'custom']) {
+    for (const id of seen[group]) union[group].add(id);
+  }
+}
+
+function trace(task, lookup, union, aggregate) {
   const seen = evidence();
   const executed = new Map();
   const missing = new Set();
   const bindings = new Map();
   const requested = new Set();
-  const pending = [[entry, false]];
+  const pending = [[task.entry, false]];
   let unknown = false;
 
   // Fixed point over assignments and uses *in this task*. The order in which
@@ -231,7 +237,7 @@ function trace({ name, entry }, lookup, union) {
     if (!bindings.has(key)) missing.add('[Anchor]' + key);
   }
   let branches = 0;
-  for (const edges of executed.values()) {
+  for (const [source, edges] of executed) {
     const targets = new Set();
     for (const edge of edges) {
       const names = edge.anchor ? (bindings.get(edge.name) ?? []) : [edge.name];
@@ -240,14 +246,23 @@ function trace({ name, entry }, lookup, union) {
       }
       if (targets.size > 1) {
         branches++;
+        aggregate?.branches.add(source);
         break;
       }
     }
   }
 
-  for (const group of ['reached', 'builtin', 'custom']) {
-    for (const id of seen[group]) union[group].add(id);
+  includeEvidence(union, seen);
+  const result = taskSummary(task, seen, branches, missing, unknown);
+  if (aggregate) {
+    includeEvidence(aggregate.seen, seen);
+    for (const id of missing) aggregate.missing.add(id);
+    if (result.kind === 'unknown') aggregate.unknown = true;
   }
+  return result;
+}
+
+function taskSummary({ name, entry }, seen, branches, missing, unknown) {
   const builtin = seen.builtin.size;
   const custom = seen.custom.size;
   let kind = 'unknown';
@@ -270,8 +285,47 @@ function trace({ name, entry }, lookup, union) {
   };
 }
 
+// Keep reachability and branch detection local to each profile. Only the
+// resulting evidence can be combined, keyed by the PI declaration's position.
+export function createGraphAggregate() {
+  const names = new Set();
+  const external = new Set();
+  const tasks = new Map();
+  return {
+    addNodes(all, custom) {
+      for (const id of all) names.add(id);
+      for (const id of custom) external.add(id);
+    },
+    task({ taskId, name, entry }) {
+      if (!Number.isInteger(taskId)) throw new Error('Missing PI task ID for ' + name);
+      if (!tasks.has(taskId)) {
+        tasks.set(taskId, {
+          name,
+          entry,
+          seen: evidence(),
+          branches: new Set(),
+          missing: new Set(),
+          unknown: false,
+        });
+      }
+      return tasks.get(taskId);
+    },
+    finish() {
+      const union = evidence();
+      const rows = [...tasks.keys()]
+        .sort((a, b) => a - b)
+        .map((id) => {
+          const t = tasks.get(id);
+          includeEvidence(union, t.seen);
+          return taskSummary(t, t.seen, t.branches.size, t.missing, t.unknown);
+        });
+      return graphSummary(names, external, union, rows);
+    },
+  };
+}
+
 /** Static potential reachability over the selected resource profile, not runtime coverage. */
-export function analyzeGraph(nodes, entries) {
+export function analyzeGraph(nodes, entries, aggregate) {
   const graph = new Map();
   const names = new Set();
   const external = new Set();
@@ -292,8 +346,13 @@ export function analyzeGraph(nodes, entries) {
       const base = Object.hasOwn(nodes, name) ? nodes[name] : undefined;
       register(overrides, name, applyOverride(base, patch));
     }
-    return trace(task, (id) => overrides.get(id) ?? graph.get(id), union);
+    return trace(task, (id) => overrides.get(id) ?? graph.get(id), union, aggregate?.task(task));
   });
+  aggregate?.addNodes(names, external);
+  return graphSummary(names, external, union, tasks);
+}
+
+function graphSummary(names, external, union, tasks) {
   let reachableBothCount = 0;
   for (const id of union.custom) if (union.builtin.has(id)) reachableBothCount++;
   return {

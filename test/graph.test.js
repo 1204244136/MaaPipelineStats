@@ -1,12 +1,73 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { analyzeGraph, applyOverride } from '../src/graph.js';
+import { analyzeGraph, applyOverride, createGraphAggregate } from '../src/graph.js';
 
 const run = (nodes, ...roots) =>
   analyzeGraph(
     nodes,
     roots.map((entry) => ({ name: entry, entry })),
   );
+
+test('profile unions deduplicate evidence and count only branches that occur in one profile', () => {
+  const all = createGraphAggregate();
+  const task = { taskId: 10, name: 'Shared', entry: 'A' };
+  const common = { Check: { recognition: 'OCR' }, Left: { next: ['Check', 'Act'] } };
+  const pc = {
+    ...common,
+    A: { next: 'Left' },
+    Act: { action: 'Click' },
+    Unused: { action: 'Custom' },
+  };
+  const phone = {
+    ...common,
+    A: { next: 'Right' },
+    Right: { next: ['Check', 'Act'] },
+    Act: { action: 'Command' },
+  };
+  const first = analyzeGraph(pc, [task], all);
+  assert.deepEqual(all.finish(), first);
+  analyzeGraph(pc, [task], all);
+  assert.deepEqual(all.finish(), first);
+  const second = analyzeGraph(phone, [{ taskId: 2, name: 'Shared', entry: 'Check' }, task], all);
+  assert.deepEqual(
+    second.tasks.map((t) => t.kind),
+    ['builtin', 'mixed'],
+  );
+  const result = all.finish();
+  assert.deepEqual(result.tasks[0], second.tasks[0]);
+  const combined = result.tasks[1];
+  assert.deepEqual(combined.reachableNames.sort(), ['A', 'Act', 'Check', 'Left', 'Right']);
+  assert.equal(combined.reachable, 5);
+  assert.equal(combined.branches, 2);
+  assert.equal(combined.kind, 'mixed');
+  assert.equal(combined.builtin, 2);
+  assert.equal(combined.custom, 1);
+  assert.equal(combined.builtinExample, first.tasks[0].builtinExample);
+  assert.equal(combined.customExample, 'Act');
+  assert.equal(result.nodeCount, 6);
+  assert.equal(result.customNodeCount, 2);
+  assert.equal(result.reachableNodeCount, 5);
+  assert.equal(result.reachableBuiltinCount, 2);
+  assert.equal(result.reachableCustomCount, 1);
+  assert.equal(result.reachableBothCount, 1);
+});
+
+test('a complete profile cannot fill missing references or absent evidence in another', () => {
+  const all = createGraphAggregate();
+  const tasks = ['A', 'B', 'C'].map((entry, taskId) => ({ taskId, name: entry, entry }));
+  analyzeGraph({ A: { next: 'X' }, B: {}, C: { action: 'Unrecognized' } }, tasks, all);
+  analyzeGraph({ A: { next: 'Y' }, X: { action: 'Click' } }, [tasks[0]], all);
+  const click = { action: 'Click' };
+  analyzeGraph({ A: { next: 'Y' }, B: click, C: click, Y: click }, tasks, all);
+  const result = all.finish();
+  assert.deepEqual(
+    result.tasks.map((t) => t.kind),
+    ['unknown', 'unknown', 'unknown'],
+  );
+  assert.deepEqual(result.tasks[0].missing, ['X', 'Y']);
+  assert.deepEqual(result.tasks[0].reachableNames, ['A', 'Y']);
+  assert.equal(result.tasks[0].builtinExample, 'Y');
+});
 
 test('pure dispatch, external handoff and useful built-in work are distinct', () => {
   const report = run(

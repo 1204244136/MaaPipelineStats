@@ -11,13 +11,15 @@ const help = [
   '  --out <dir>             Write report.html, report.json, report.md, summary.svg and badge.svg',
   '  --json                  Print JSON instead of a human-readable summary',
   '  --interface <path>      Repository-relative interface.json or .jsonc',
-  '  --resource <name>       Select a PI resource by name',
-  '  --controller <name>     Select a compatible PI controller by name',
+  '  --resource <name>       Restrict analysis to this PI resource',
+  '  --controller <name>     Restrict analysis to this PI controller',
   '  --agent-root <path>     Replace Agent source discovery (repeatable)',
   '  --pipeline-root <path>  Replace Pipeline directories in load order (repeatable)',
   '  --exclude <path>        Exclude a file or directory prefix (repeatable)',
   '  --help, -h              Display this message',
   '',
+  'By default, all compatible resource/controller pairs are analyzed. Each PI task counts once.',
+  'A single filter keeps all compatible values on the other side.',
   'Git projects use tracked working-tree files. Other directories use regular files.',
 ].join('\n');
 
